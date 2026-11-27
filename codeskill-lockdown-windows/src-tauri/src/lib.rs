@@ -896,10 +896,11 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 fn configure_windows_webview2(window: &tauri::WebviewWindow) {
     let _ = window.with_webview(|webview| {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
-            ICoreWebView2Settings3, COREWEBVIEW2_PERMISSION_KIND,
-            COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
-            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION,
-            COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+            ICoreWebView2PermissionRequestedEventArgs2, ICoreWebView2Settings3,
+            COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+            COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+            COREWEBVIEW2_PERMISSION_STATE_DENY,
         };
         use webview2_com::PermissionRequestedEventHandler;
         use windows_core::Interface;
@@ -933,7 +934,9 @@ fn configure_windows_webview2(window: &tauri::WebviewWindow) {
                             COREWEBVIEW2_PERMISSION_STATE_DENY
                         };
                         let _ = args.SetState(state);
-                        let _ = args.SetHandled(true);
+                        if let Ok(args2) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() {
+                            let _ = args2.SetHandled(true);
+                        }
                     }
                 }
                 Ok(())

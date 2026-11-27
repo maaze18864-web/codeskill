@@ -5,7 +5,7 @@ import Page from "@/app/assessments/[id]/take/page";
 import { studentAssessmentsAPI } from "@/config/api";
 import { clearAssessmentFaceReference, setAssessmentFaceReference } from "@/lib/assessment-face-verification";
 import { releaseAssessmentStream } from "@/lib/assessment-media-session";
-import { engageOsKiosk, isLockdownClient } from "@/lib/lockdown-bridge";
+import { engageOsKiosk, isLockdownClient, isWindowsLockdownClient } from "@/lib/lockdown-bridge";
 const replace = jest.fn();
 const mockRouter = { replace };
 jest.mock("react", () => ({ ...jest.requireActual("react"), use: () => ({ id: "exam" }) }));
@@ -15,6 +15,7 @@ jest.mock("@/components/assessment/DSAAssessmentEditor", () => () => null);
 jest.mock("@/lib/lockdown-bridge", () => ({
   ...jest.requireActual("@/lib/lockdown-bridge"),
   isLockdownClient: jest.fn().mockReturnValue(false),
+  isWindowsLockdownClient: jest.fn().mockReturnValue(false),
   isWindowsLockdownDevelopment: jest.fn().mockResolvedValue(true),
   consumeLockdownLaunchToken: jest.fn().mockResolvedValue({
     success: true,
@@ -29,6 +30,7 @@ let videoStop: jest.Mock; let audioStop: jest.Mock;
 beforeEach(() => {
   jest.clearAllMocks(); videoStop = jest.fn(); audioStop = jest.fn();
   jest.mocked(isLockdownClient).mockReturnValue(false);
+  jest.mocked(isWindowsLockdownClient).mockReturnValue(false);
   setAssessmentFaceReference("exam", { embedding: [0.1, 0.2], capturedAt: Date.now() });
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
   const video = { stop: videoStop, readyState: "live", label: "Built-in Webcam" };
@@ -53,6 +55,7 @@ async function renderAssessmentPage() {
 
 it("does not start a desktop attempt if native fullscreen fails", async () => {
   jest.mocked(isLockdownClient).mockReturnValue(true);
+  jest.mocked(isWindowsLockdownClient).mockReturnValue(true);
   jest.mocked(studentAssessmentsAPI.getOverview).mockResolvedValueOnce({
     data: { assessment: { proctoring: { mode: "non_proctored" } } },
   });

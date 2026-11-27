@@ -166,6 +166,12 @@ pub fn clear_kiosk_dirty(app: &tauri::AppHandle) {
 }
 
 pub fn recover_dirty_kiosk_state(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        if !crate::WINDOWS_DEVELOPMENT {
+            windows_impl::recover_dirty_registry_policies();
+        }
+    }
     let path = get_kiosk_dirty_lock_path(app);
     if path.exists() {
         log_diagnostic_entry(
@@ -184,6 +190,10 @@ pub fn recover_dirty_kiosk_state(app: &tauri::AppHandle) {
 }
 
 pub fn spawn_secondary_monitor_shields(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    if windows_impl::is_isolated_desktop_active() {
+        let _ = windows_impl::bind_thread_to_isolated_desktop();
+    }
     if let Ok(monitors) = app.available_monitors() {
         if monitors.len() <= 1 {
             return;
@@ -302,8 +312,18 @@ pub fn enable_kiosk_mode(
                 windows_impl::enable_shell_locked_mode()?;
                 Ok("windows_shell_locked")
             } else {
-                windows_impl::enable_isolated_desktop()?;
-                Ok("windows_isolated_desktop")
+                match windows_impl::enable_isolated_desktop() {
+                    Ok(()) => Ok("windows_isolated_desktop"),
+                    Err(e) => {
+                        log_diagnostic_entry(
+                            "WARN",
+                            "KIOSK",
+                            &format!("Isolated desktop unavailable ({e}); falling back to windows_shell_locked"),
+                        );
+                        windows_impl::enable_shell_locked_mode()?;
+                        Ok("windows_shell_locked")
+                    }
+                }
             }
         })();
         let mode = match mode {
@@ -428,6 +448,10 @@ pub fn authorize_local_clipboard_copy() {
 pub fn reassert_os_kiosk() {
     if !KIOSK_ACTIVE.load(Ordering::SeqCst) {
         return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows_impl::reset_modifier_state();
     }
     #[cfg(target_os = "macos")]
     {

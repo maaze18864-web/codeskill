@@ -892,6 +892,59 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
+#[cfg(target_os = "windows")]
+fn configure_windows_webview2(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|webview| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2Settings3, COREWEBVIEW2_PERMISSION_KIND,
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION,
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+        };
+        use webview2_com::PermissionRequestedEventHandler;
+        use windows_core::Interface;
+
+        unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else {
+                return;
+            };
+
+            if let Ok(settings) = core.Settings() {
+                let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
+                let _ = settings.SetIsStatusBarEnabled(false);
+                let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+                if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+                    let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                }
+            }
+
+            let handler = PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
+                if let Some(args) = args {
+                    let mut kind: COREWEBVIEW2_PERMISSION_KIND =
+                        COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+                    if args.PermissionKind(&mut kind).is_ok() {
+                        let state = if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+                        {
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                        } else {
+                            COREWEBVIEW2_PERMISSION_STATE_DENY
+                        };
+                        let _ = args.SetState(state);
+                        let _ = args.SetHandled(true);
+                    }
+                }
+                Ok(())
+            }));
+
+            let mut token = 0i64;
+            let _ = core.add_PermissionRequested(&handler, &mut token);
+        }
+    });
+}
+
 pub fn run() {
     flight_recorder::init_flight_recorder();
 
@@ -922,6 +975,11 @@ pub fn run() {
 
             // Initialize persistent diagnostic log file (Windows, macOS, Linux)
             security::init_diagnostic_log_file(app.handle());
+
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("exam-kiosk") {
+                configure_windows_webview2(&window);
+            }
 
             // Startup crash-recovery cleaner: recover dirty kiosk state if abnormal power loss/crash occurred
             kiosk_os::recover_dirty_kiosk_state(app.handle());

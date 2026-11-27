@@ -38,16 +38,25 @@ Unblock-File -Path .\CodeSkill-LockDown-Setup.exe
 .\CodeSkill-LockDown-Setup.exe
 ```
 
-**Local Development & Verification (on Windows):**
+**Local assessment testing (Windows 10/11):**
+
+Run the portal from a loopback address and the API in `NODE_ENV=development`, with PostgreSQL, Redis 7, and the configured code judge available. The portal sends LockDown API calls through its same-origin `/api` proxy. Set `INTERNAL_BACKEND_URL` on the portal if the API differs from `http://127.0.0.1:5001/api`.
+
 ```powershell
 cd codeskill-lockdown-windows
-npm install
-npm run tauri:dev
+npm ci
+npm run build:windows:development
 ```
+
+Install `CodeSkill LockDown Development_*_x*-setup.exe` from `src-tauri/target/release/bundle/nsis`, then use **Launch in CodeSkill LockDown** from the local student portal. The build also copies the installer to the portal's local download directory. The NSIS installer checks for WebView2 and installs the runtime if required.
+
+The development installer registers `codeskill-exam-dev://` and has a separate app data profile. It skips startup permission onboarding and host process, hypervisor, overlay, and display enforcement. The assessment still applies any camera, microphone, or identity proctoring configured by its author. Use a non-proctored local assessment for a smoke test without media prompts.
+
+**Verification:**
 ```powershell
-cargo check --manifest-path codeskill-lockdown-windows/src-tauri/Cargo.toml
-cargo test --manifest-path codeskill-lockdown-windows/src-tauri/Cargo.toml
-node --check codeskill-lockdown-windows/dist-isolation/index.js
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo check --manifest-path src-tauri/Cargo.toml --features windows-development
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 ---

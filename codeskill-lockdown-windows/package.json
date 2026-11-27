@@ -9,6 +9,8 @@
     "tauri:build": "tauri build",
     "build": "tauri build",
     "build:windows": "tauri build --bundles nsis",
+    "build:windows:development": "tauri build --config src-tauri/tauri.windows-development.conf.json --features windows-development --bundles nsis",
+    "postbuild:windows:development": "node scripts/postbuild.js --windows-development",
     "build:mac": "tauri build --bundles dmg,app",
     "build:linux": "tauri build --bundles deb,appimage",
     "postbuild": "node scripts/postbuild.js"

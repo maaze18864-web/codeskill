@@ -149,11 +149,15 @@ pub fn get_attestation_info(
         .lock()
         .map(|l| l.clone())
         .unwrap_or_else(|_| "software_binary_bound".to_string());
-    let kiosk_mode = state
-        .kiosk_mode
-        .lock()
-        .map(|l| l.clone())
-        .unwrap_or_else(|_| "standard".to_string());
+    let kiosk_mode = if crate::WINDOWS_DEVELOPMENT {
+        "windows_development".to_string()
+    } else {
+        state
+            .kiosk_mode
+            .lock()
+            .map(|l| l.clone())
+            .unwrap_or_else(|_| "standard".to_string())
+    };
     let client_binary_hash = state
         .client_binary_hash
         .lock()

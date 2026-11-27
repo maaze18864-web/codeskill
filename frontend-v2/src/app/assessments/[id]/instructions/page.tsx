@@ -59,7 +59,7 @@ export default function AssessmentInstructionsPage({
 
   useEffect(() => {
     if (isLockdownClient() && id) {
-      void initializeLockdownAttestation(api, id);
+      void initializeLockdownAttestation(api, id, false);
     }
   }, [id]);
 

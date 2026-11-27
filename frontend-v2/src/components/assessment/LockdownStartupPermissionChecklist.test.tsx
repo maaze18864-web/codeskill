@@ -10,6 +10,7 @@ jest.mock("@/lib/lockdown-bridge", () => {
   return {
     ...actual,
     isLockdownClient: jest.fn(),
+    isWindowsLockdownDevelopment: jest.fn(),
     getStartupPermissionChecklist: jest.fn(),
     requestOsPermission: jest.fn(),
     completePermissionOnboarding: jest.fn(),
@@ -24,6 +25,7 @@ describe("LockdownStartupPermissionChecklist & LockdownRouteGuard", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (bridge.isLockdownClient as jest.Mock).mockReturnValue(true);
+    (bridge.isWindowsLockdownDevelopment as jest.Mock).mockResolvedValue(false);
   });
 
   describe("LockdownStartupPermissionChecklist", () => {
@@ -184,6 +186,24 @@ describe("LockdownStartupPermissionChecklist & LockdownRouteGuard", () => {
   });
 
   describe("LockdownRouteGuard", () => {
+    it("opens the assessment without inspecting permissions in the Windows development build", async () => {
+      (bridge.isWindowsLockdownDevelopment as jest.Mock).mockResolvedValue(true);
+
+      render(
+        <LockdownRouteGuard assessmentId="test-789">
+          <div>Exam Content</div>
+        </LockdownRouteGuard>,
+      );
+
+      expect(await screen.findByText("Exam Content")).toBeInTheDocument();
+      expect(bridge.getStartupPermissionChecklist).not.toHaveBeenCalled();
+      expect(bridge.setLockedAssessment).toHaveBeenCalledWith("test-789", []);
+
+      const unload = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(unload);
+      expect(unload.defaultPrevented).toBe(false);
+    });
+
     it("renders minimal loader and does not mount exam children while checklist is being checked", async () => {
       let resolveChecklist: (value: any) => void = () => {};
       const checklistPromise = new Promise((resolve) => {

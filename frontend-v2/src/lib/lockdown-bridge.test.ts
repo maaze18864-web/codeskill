@@ -16,6 +16,7 @@ import {
   initializeLockdownAttestation,
   releaseLockdownKiosk,
   consumeLockdownLaunchToken,
+  consumeDesktopLaunchAccessToken,
   listenToLockdownViolation,
   listenToDeepLinkLaunch,
   getBatteryStatus,
@@ -68,6 +69,33 @@ describe('LockDown Desktop Bridge (frontend-v2)', () => {
       (window as any).__TAURI__ = { core: { invoke: jest.fn() } };
       expect(isLockdownClient()).toBe(true);
     });
+  });
+
+  it('shares one Windows launch exchange between auth and assessment startup', async () => {
+    const initialLocation = window.location.href;
+    const originalFetch = global.fetch;
+    const userAgent = jest.spyOn(window.navigator, 'userAgent', 'get')
+      .mockReturnValue('Windows NT 10.0 CodeSkillLockDown/1.0');
+    try {
+      window.history.replaceState(null, '', '/assessments/exam-1/take?desktopLaunch=fixture#lockdownCode=fixture');
+      (window as any).__TAURI_INTERNALS__ = { invoke: jest.fn().mockResolvedValue(true) };
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ token: 'desktop-access', refreshToken: 'desktop-refresh' }),
+      });
+      await expect(Promise.all([
+        consumeDesktopLaunchAccessToken(),
+        consumeDesktopLaunchAccessToken(),
+      ])).resolves.toEqual(['desktop-access', 'desktop-access']);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(authStorage.getRefreshToken()).toBe('desktop-refresh');
+      expect(window.location.search + window.location.hash).toBe('');
+    } finally {
+      authStorage.clearTokens();
+      userAgent.mockRestore();
+      global.fetch = originalFetch;
+      window.history.replaceState(null, '', initialLocation);
+    }
   });
 
   describe('Tauri command wrappers', () => {

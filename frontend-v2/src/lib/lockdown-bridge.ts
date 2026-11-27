@@ -1,4 +1,5 @@
 import { authStorage } from '@/lib/auth-storage';
+import { isWindowsLoopbackPortal } from '@/lib/api-base-url';
 
 export interface PreflightResult {
   passed: boolean;
@@ -174,6 +175,65 @@ export function isLockdownClient(): boolean {
   );
 }
 
+let windowsDevelopmentBuild: Promise<boolean> | undefined;
+
+export function isWindowsLockdownDevelopment(): Promise<boolean> {
+  if (!isLockdownClient() || !isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent)) {
+    return Promise.resolve(false);
+  }
+  return windowsDevelopmentBuild ??= tauriInvokeWithTimeout<boolean>(
+    'is_windows_development_build',
+    {},
+    1500,
+  ).catch(() => false);
+}
+
+let desktopLaunchExchange: Promise<string> | undefined;
+
+export async function consumeDesktopLaunchAccessToken(): Promise<string | null> {
+  if (typeof window === 'undefined' || !isLockdownClient()) return null;
+
+  const url = new URL(window.location.href);
+  const assessmentId = /^\/assessments\/([\w-]+)\/take\/?$/.exec(url.pathname)?.[1];
+  if (!assessmentId) return null;
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  if (!url.searchParams.has('desktopLaunch')) return null;
+  const code = fragment.get('lockdownCode');
+  const cleanUrl = () => {
+    url.searchParams.delete('desktopLaunch');
+    fragment.delete('lockdownToken');
+    fragment.delete('lockdownCode');
+    url.hash = fragment.toString();
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  };
+
+  if (code) {
+    desktopLaunchExchange ??= (async () => {
+      if (!await isWindowsLockdownDevelopment()) throw new Error('Open this assessment in CodeSkill LockDown Development.');
+      const response = await fetch('/api/auth/lockdown-development/exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assessmentId, code }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.token || !data?.refreshToken) {
+        throw new Error(data?.message || 'Could not establish the LockDown session. Launch again from the portal.');
+      }
+      authStorage.setTokens(data.token, data.refreshToken, false);
+      cleanUrl();
+      return data.token as string;
+    })().finally(() => { desktopLaunchExchange = undefined; });
+    return desktopLaunchExchange;
+  }
+
+  const token = fragment.get('lockdownToken');
+  if (!token) return null;
+  authStorage.setAccessToken(token);
+  cleanUrl();
+  return token;
+}
+
 /**
  * Helper to safely invoke Tauri commands from the webview runtime.
  */
@@ -183,8 +243,6 @@ export async function tauriInvoke<T>(cmd: string, args: Record<string, any> = {}
   }
 
   const win = window as any;
-  console.log('[LockDown Bridge] Invoking command:', cmd, args);
-
   // 1. Direct Tauri v2 internals
   if (win.__TAURI_INTERNALS__ && typeof win.__TAURI_INTERNALS__.invoke === 'function') {
     return win.__TAURI_INTERNALS__.invoke(cmd, args);
@@ -976,7 +1034,6 @@ export async function initializeLockdownAttestation(
 
     return { success: true, sessionId: attestedSessionId };
   } catch (err: any) {
-    await releaseLockdownKiosk();
     return {
       success: false,
       error: err?.response?.data?.message || err?.message || 'Attestation failed',
@@ -1002,12 +1059,12 @@ export async function consumeLockdownLaunchToken(
     return { success: false };
   }
 
-  let token: string | null = null;
+  let token = await consumeDesktopLaunchAccessToken();
   try {
     const urlParams = new URLSearchParams(window.location.search);
-    token = urlParams.get('lockdownToken') || urlParams.get('token');
+    token ||= urlParams.get('lockdownToken') || urlParams.get('token');
 
-    if (token) {
+    if (token && (urlParams.has('lockdownToken') || urlParams.has('token'))) {
       authStorage.setAccessToken(token);
       try {
         window.sessionStorage?.setItem('codeskill_token', token);

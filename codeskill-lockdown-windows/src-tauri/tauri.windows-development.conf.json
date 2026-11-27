@@ -1,0 +1,11 @@
+{
+  "productName": "CodeSkill LockDown Development",
+  "identifier": "com.codeskill.lockdown.development",
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["codeskill-exam-dev"]
+      }
+    }
+  }
+}

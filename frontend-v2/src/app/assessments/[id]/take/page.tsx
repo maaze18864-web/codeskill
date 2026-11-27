@@ -53,6 +53,7 @@ import {
   isLockdownClient,
   initializeLockdownAttestation,
   consumeLockdownLaunchToken,
+  isWindowsLockdownDevelopment,
   engageOsKiosk,
   releaseLockdownKiosk,
   listenToLockdownViolation,
@@ -228,6 +229,7 @@ export default function TakeAssessmentPage({
   const [loadedAssessmentId, setLoadedAssessmentId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLockdownActive, setIsLockdownActive] = useState(false);
+  const [isNativeKioskEngaged, setIsNativeKioskEngaged] = useState(false);
   const submissionRequestedRef = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -258,6 +260,9 @@ export default function TakeAssessmentPage({
   const [enableScreenCaptureSnapshots, setEnableScreenCaptureSnapshots] = useState<boolean>(false);
   const [enableForensicWatermark, setEnableForensicWatermark] = useState<boolean>(false);
   const [attestedSessionId, setAttestedSessionId] = useState<string | undefined>(undefined);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsRetry, setSettingsRetry] = useState(0);
+  const launchRequest = useRef<{ id: string; promise: ReturnType<typeof consumeLockdownLaunchToken> } | null>(null);
 
   const mediaRequirements = useMemo(
     () => resolveAssessmentMediaRequirements(null, proctoring, securityPolicy),
@@ -420,15 +425,25 @@ export default function TakeAssessmentPage({
     setIsLoadingSettings(true);
 
     const loadAssessment = async () => {
+      const windowsDevelopment = isLockdownClient() && await isWindowsLockdownDevelopment();
+      if (cancelled) return;
+      if (windowsDevelopment) setIsAppsGatePassed(true);
       if (isLockdownClient()) {
         try {
-          const launchRes = await consumeLockdownLaunchToken(api, id);
+          if (launchRequest.current?.id !== id) {
+            launchRequest.current = { id, promise: consumeLockdownLaunchToken(api, id) };
+          }
+          const launchRes = await launchRequest.current.promise;
+          if (cancelled) return;
           if (launchRes.success) {
             setIsLockdownActive(true);
             if (launchRes.attestation?.sessionId) {
               setAttestedSessionId(launchRes.attestation.sessionId);
             }
           } else {
+            if (windowsDevelopment) {
+              throw new Error(launchRes.attestation?.error || "Could not establish the LockDown session.");
+            }
             // Note: If initial attestation fails due to background applications or media permissions,
             // do not abort loading assessment overview. Allow LockdownAppBlockerGate and LockdownMediaPermissionGate
             // to mount and guide the student. Full attestation will be validated upon gate completion.
@@ -445,6 +460,13 @@ export default function TakeAssessmentPage({
             });
           }
         } catch (err: any) {
+          if (windowsDevelopment) {
+            if (!cancelled) {
+              setSettingsError(err?.message || "Could not establish the LockDown session.");
+              setIsLoadingSettings(false);
+            }
+            return;
+          }
           console.warn("[Lockdown] Launch token ingestion warning:", err);
         }
       }
@@ -604,7 +626,7 @@ export default function TakeAssessmentPage({
           }
 
           // In LockDown client with close-apps policy enabled, scan for running applications
-          if (isLockdownClient() && closeAppsRequired) {
+          if (isLockdownClient() && closeAppsRequired && !windowsDevelopment) {
             try {
               const apps = await listNonEssentialApps();
               if (apps.length > 0) {
@@ -618,7 +640,13 @@ export default function TakeAssessmentPage({
         }
       } catch (error) {
         console.error("Failed to load assessment proctoring settings:", error);
-        if (!cancelled) setProctoring({});
+        if (!cancelled) {
+          if (isLockdownClient()) {
+            setSettingsError("Assessment settings could not be loaded. Check your connection and try again.");
+          } else {
+            setProctoring({});
+          }
+        }
       } finally {
         if (!cancelled) setIsLoadingSettings(false);
       }
@@ -629,7 +657,7 @@ export default function TakeAssessmentPage({
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, settingsRetry]);
 
   // Stop any handed-off preflight stream when this route is really left. Defer
   // one event turn so React Strict Mode's development-only remount can cancel it.
@@ -827,7 +855,7 @@ export default function TakeAssessmentPage({
       if (isLockdownClient() && (!isLockdownActive || !attestedSessionId)) {
         console.info("[LockDown Start] Initializing native LockDown attestation for assessment:", id);
         try {
-          const attestRes = await initializeLockdownAttestation(api, id, true);
+          const attestRes = await initializeLockdownAttestation(api, id, false);
           if (!attestRes.success) {
             console.error("[LockDown Start] Attestation failed:", attestRes.error);
             throw new Error(attestRes.error || "CodeSkill LockDown attestation verification failed.");
@@ -840,6 +868,15 @@ export default function TakeAssessmentPage({
         } catch (attestErr: any) {
           console.error("[LockDown Start] Attestation exception:", attestErr);
           throw new Error(attestErr?.message || "Failed to establish secure CodeSkill LockDown session.");
+        }
+      }
+
+      if (isLockdownClient()) {
+        try {
+          await engageOsKiosk();
+          setIsNativeKioskEngaged(true);
+        } catch (error) {
+          throw new Error("CodeSkill LockDown could not enter fullscreen. Please try again.", { cause: error });
         }
       }
 
@@ -1052,21 +1089,14 @@ export default function TakeAssessmentPage({
       responsesRef.current = initialResponses;
       setResponses(initialResponses);
       setLoadedAssessmentId(id);
-
-      if (isLockdownClient()) {
-        try {
-          await engageOsKiosk();
-        } catch (kioskErr) {
-          console.warn("Failed to engage OS kiosk:", kioskErr);
-        }
-      }
     } catch (err: any) {
       console.error("Failed to start assessment:", err);
       releaseAssessmentStream(id);
       const message = err?.response?.data?.message;
       const resolvedMessage = Array.isArray(message)
         ? message.join(" ")
-        : message || "We could not start this assessment. Please check your attempt eligibility and try again.";
+        : message || (isLockdownClient() ? err?.message : null)
+          || "We could not start this assessment. Please check your attempt eligibility and try again.";
       lockdownLogger.error("ASSESSMENT_START", "start_attempt_failed", {
         assessmentId: id,
         statusCode: err?.response?.status ?? null,
@@ -1082,7 +1112,7 @@ export default function TakeAssessmentPage({
     } finally {
       setIsLoading(false);
     }
-  }, [id, router, mediaRequirements.requireCamera, mediaRequirements.needsMediaGate, isMediaGatePassed, isAppsGatePassed]);
+  }, [id, router, mediaRequirements.requireCamera, mediaRequirements.needsMediaGate, isMediaGatePassed, isAppsGatePassed, isLockdownActive, attestedSessionId]);
 
   // Trigger attempt start once LockDown pre-exam gates pass
   useEffect(() => {
@@ -1092,11 +1122,13 @@ export default function TakeAssessmentPage({
       isAppsGatePassed &&
       !startAttemptRequestedRef.current &&
       !isExamSubmitted &&
+      !settingsError &&
+      !startError &&
       !isLoadingSettings
     ) {
       void beginAssessmentAfterFullscreen();
     }
-  }, [isMediaGatePassed, isAppsGatePassed, isExamSubmitted, isLoadingSettings, beginAssessmentAfterFullscreen]);
+  }, [isMediaGatePassed, isAppsGatePassed, isExamSubmitted, isLoadingSettings, settingsError, startError, beginAssessmentAfterFullscreen]);
 
   // Media starts only for a loaded, active session; stopping is permanent for this assessment.
   const {
@@ -1223,6 +1255,7 @@ export default function TakeAssessmentPage({
           submittedAtMs: nowMs,
           submissionReceiptId: receiptId,
         });
+        await releaseLockdownKiosk();
       } else {
         if (typeof router.push === "function") {
           router.push(`/assessments/${id}/result`);
@@ -2502,7 +2535,7 @@ export default function TakeAssessmentPage({
   }
 
   // Pre-Exam Media & Hardware Permission Gate (only rendered if media is required by this assessment)
-  if (!isLoadingSettings && isLockdownClient() && mediaRequirements.needsMediaGate && !isMediaGatePassed) {
+  if (!settingsError && !isLoadingSettings && isLockdownClient() && mediaRequirements.needsMediaGate && !isMediaGatePassed) {
     return (
       <LockdownMediaPermissionGate
         assessmentId={id}
@@ -2518,7 +2551,7 @@ export default function TakeAssessmentPage({
   }
 
   // Pre-Exam Interactive Background Apps Blocker Gate (must pass before attempt starts)
-  if (isLockdownClient() && isMediaGatePassed && !isAppsGatePassed) {
+  if (!settingsError && !isLoadingSettings && isLockdownClient() && isMediaGatePassed && !isAppsGatePassed) {
     return (
       <LockdownAppBlockerGate
         assessmentId={id}
@@ -2528,18 +2561,26 @@ export default function TakeAssessmentPage({
     );
   }
 
-  if (startError) {
-    const isSelfieRequired = startError.toLowerCase().includes("selfie") || startError.toLowerCase().includes("identity");
+  const startupError = settingsError || startError;
+  if (startupError) {
+    const isSelfieRequired = startupError.toLowerCase().includes("selfie") || startupError.toLowerCase().includes("identity");
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12">
         <section className="w-full max-w-xl rounded-2xl border border-border bg-card p-7 text-center shadow-sm">
           <ShieldAlert className="mx-auto mb-4 h-10 w-10 text-amber-500" />
           <h1 className="text-xl font-bold text-foreground">Assessment could not be started</h1>
-          <p role="alert" className="mt-3 text-sm text-muted-foreground">{startError}</p>
+          <p role="alert" className="mt-3 text-sm text-muted-foreground">{startupError}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <button
               type="button"
               onClick={async () => {
+                if (settingsError) {
+                  launchRequest.current = null;
+                  setIsLoadingSettings(true);
+                  setSettingsError(null);
+                  setSettingsRetry((previous) => previous + 1);
+                  return;
+                }
                 setStartError(null);
                 startAttemptRequestedRef.current = false;
                 await beginAssessmentAfterFullscreen();
@@ -2548,24 +2589,36 @@ export default function TakeAssessmentPage({
             >
               Try again
             </button>
-            <Link
-              href={`/assessments/${id}`}
-              className="rounded-lg border border-primary/30 bg-primary/5 hover:bg-primary/10 px-4 py-2.5 text-sm font-semibold text-primary transition-colors cursor-pointer"
-            >
-              {isSelfieRequired ? "Take Selfie on Briefing Page" : "Back to Assessment Details"}
-            </Link>
-            <button
-              type="button"
-              onClick={async () => {
-                await releaseLockdownKiosk();
-                router.push(`/assessments/${id}/result`);
-              }}
-              className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-muted cursor-pointer"
-            >
-              View previous result
-            </button>
+            {!isNativeKioskEngaged && (
+              <>
+                <Link
+                  href={`/assessments/${id}`}
+                  className="rounded-lg border border-primary/30 bg-primary/5 hover:bg-primary/10 px-4 py-2.5 text-sm font-semibold text-primary transition-colors cursor-pointer"
+                >
+                  {isSelfieRequired ? "Take Selfie on Briefing Page" : "Back to Assessment Details"}
+                </Link>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await releaseLockdownKiosk();
+                    router.push(`/assessments/${id}/result`);
+                  }}
+                  className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-muted cursor-pointer"
+                >
+                  View previous result
+                </button>
+              </>
+            )}
           </div>
         </section>
+        {isNativeKioskEngaged && (
+          <LockdownUtilityDock
+            assessmentId={id}
+            sessionId={attestedSessionId}
+            allowCalculators={false}
+            allowScratchpad={false}
+          />
+        )}
       </main>
     );
   }

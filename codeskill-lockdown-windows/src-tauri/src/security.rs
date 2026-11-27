@@ -939,6 +939,24 @@ pub fn run_preflight_checks(window: tauri::Window) -> PreflightResult {
         Ok(monitors) => monitors.len(),
         Err(_) => 1,
     };
+    if crate::WINDOWS_DEVELOPMENT {
+        // WebView2 must be running to invoke this command. Development attestation
+        // checks the active loopback portal and skips host containment diagnostics.
+        let passed = window.get_webview_window("exam-kiosk")
+            .and_then(|webview| webview.url().ok())
+            .is_some_and(|url| crate::is_loopback_portal(&url));
+        if !passed {
+            violations.push("The Windows development build requires a loopback portal.".to_string());
+        }
+        return PreflightResult {
+            passed,
+            violations,
+            monitor_count,
+            is_vm: false,
+            forbidden_processes: Vec::new(),
+            vm_indicators: Vec::new(),
+        };
+    }
     if monitor_count > 1 {
         let state = window.state::<crate::attestation::AttestationState>();
         if state.allow_secondary_display.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1046,6 +1064,10 @@ pub fn run_preflight_checks(window: tauri::Window) -> PreflightResult {
 }
 
 pub fn start_security_watchdog(app_handle: tauri::AppHandle) {
+    if crate::WINDOWS_DEVELOPMENT {
+        // Local developers can keep IDEs, Docker/WSL2, terminals and displays open.
+        return;
+    }
     std::thread::spawn(move || {
         const VIOLATION_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(20);
         let mut last_emitted: std::collections::HashMap<&'static str, std::time::Instant> =
@@ -1199,6 +1221,9 @@ pub fn start_security_watchdog(app_handle: tauri::AppHandle) {
 
 #[tauri::command]
 pub fn list_non_essential_apps() -> Result<Vec<RunningUserApp>, String> {
+    if crate::WINDOWS_DEVELOPMENT {
+        return Ok(Vec::new());
+    }
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
@@ -1363,6 +1388,9 @@ pub fn list_non_essential_apps() -> Result<Vec<RunningUserApp>, String> {
 
 #[tauri::command]
 pub fn close_non_essential_apps(force: bool) -> Result<Vec<RunningUserApp>, String> {
+    if crate::WINDOWS_DEVELOPMENT {
+        return Err("Closing other applications is disabled in the Windows development build".into());
+    }
     log_diagnostic_entry("INFO", "SECURITY", &format!("Attempting to close non-essential apps (force={})", force));
     #[cfg(target_os = "macos")]
     {
@@ -1705,6 +1733,9 @@ pub fn open_system_privacy_settings(target: String) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn list_blocking_apps() -> Result<Vec<BlockingAppInfo>, String> {
+    if crate::WINDOWS_DEVELOPMENT {
+        return Ok(Vec::new());
+    }
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
 
     let mut apps = Vec::new();
@@ -1764,6 +1795,9 @@ pub fn list_blocking_apps() -> Result<Vec<BlockingAppInfo>, String> {
 
 #[tauri::command]
 pub fn kill_blocking_app(pid: u32, force: bool) -> Result<bool, String> {
+    if crate::WINDOWS_DEVELOPMENT {
+        return Err("Process termination is disabled in the Windows development build".into());
+    }
     let blocking = list_blocking_apps()?;
     if !blocking.iter().any(|a| a.pid == pid) {
         return Err(format!("PID {} is not in the list of recognized blocking applications", pid));
@@ -1826,6 +1860,9 @@ pub fn kill_blocking_app(pid: u32, force: bool) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn kill_all_blocking_apps(force: bool) -> Result<Vec<BlockingAppInfo>, String> {
+    if crate::WINDOWS_DEVELOPMENT {
+        return Err("Process termination is disabled in the Windows development build".into());
+    }
     log_diagnostic_entry("INFO", "SECURITY", &format!("Closing all blocking applications (force={})", force));
     let apps = list_blocking_apps()?;
     for app in &apps {

@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { authAPI } from "@/config/api";
 import { authStorage, ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY, AUTH_CHANGED_EVENT } from "@/lib/auth-storage";
+import { consumeDesktopLaunchAccessToken } from "@/lib/lockdown-bridge";
 
 interface User {
   _id: string;
@@ -42,18 +43,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Load user from token on mount
   useEffect(() => {
-    const token = authStorage.getAccessToken();
-    if (token) {
-      authAPI
-        .getMe()
-        .then((res) => setUser(res.data.user))
-        .catch(() => {
+    let active = true;
+    void (async () => {
+      let token: string | null = null;
+      try {
+        const launchToken = window.location.hash.startsWith("#lockdown")
+          ? await consumeDesktopLaunchAccessToken()
+          : null;
+        token = launchToken || authStorage.getAccessToken();
+        if (active && token) {
+          const response = await authAPI.getMe();
+          if (active) setUser(response.data.user);
+        }
+      } catch (error: any) {
+        if (active && error?.response?.status === 401 && authStorage.getAccessToken() === token) {
           authStorage.clearTokens();
-        })
-        .finally(() => setLoading(false));
-    } else {
-      setLoading(false);
-    }
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {

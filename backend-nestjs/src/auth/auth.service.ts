@@ -6,6 +6,8 @@ import {
   NotFoundException,
   InternalServerErrorException,
   ConflictException,
+  ForbiddenException,
+  ServiceUnavailableException,
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -129,6 +131,51 @@ export class AuthService {
         authProvider: user.authProvider,
       },
     };
+  }
+
+  private lockdownDevelopmentRedis(ip: string | undefined) {
+    if (process.env.NODE_ENV !== 'development'
+      || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip ?? '')) {
+      throw new ForbiddenException('Windows development launch requires a local development API.');
+    }
+    if (!this.redisService) {
+      throw new ServiceUnavailableException('LockDown launch storage is unavailable.');
+    }
+    return this.redisService.getClient();
+  }
+
+  async createLockdownDevelopmentLaunch(userId: string, assessmentId: unknown, ip?: string) {
+    const redis = this.lockdownDevelopmentRedis(ip);
+    if (typeof assessmentId !== 'string' || !/^[\w-]{1,128}$/.test(assessmentId)) {
+      throw new BadRequestException('Invalid assessment ID.');
+    }
+    const user = await this.userRepository.findOneBy({ id: userId });
+    if (!user?.isActive || user.isAdmin || user.forcePasswordChange || user.role !== 'student') {
+      throw new ForbiddenException('An active student session is required.');
+    }
+    const code = randomBytes(32).toString('base64url');
+    const grant = JSON.stringify({ userId, version: user.tokenVersion });
+    await redis.set(`auth:lockdown-development:${assessmentId}:${code}`, grant, 'EX', 90);
+    return { code };
+  }
+
+  async exchangeLockdownDevelopmentLaunch(assessmentId: unknown, code: unknown, ip?: string) {
+    const redis = this.lockdownDevelopmentRedis(ip);
+    if (typeof assessmentId !== 'string' || !/^[\w-]{1,128}$/.test(assessmentId)
+      || typeof code !== 'string' || !/^[\w-]{43}$/.test(code)) {
+      throw new BadRequestException('Invalid LockDown launch.');
+    }
+    const grant = await redis.getdel(`auth:lockdown-development:${assessmentId}:${code}`);
+    if (!grant) {
+      throw new UnauthorizedException('This LockDown launch expired or was already used. Launch again from the portal.');
+    }
+    const { userId, version } = JSON.parse(grant);
+    const user = await this.userRepository.findOneBy({ id: userId });
+    if (!user?.isActive || user.isAdmin || user.forcePasswordChange
+      || user.role !== 'student' || user.tokenVersion !== version) {
+      throw new UnauthorizedException('The student session is no longer valid.');
+    }
+    return this.authResponse(user);
   }
 
   async sendRegistrationOtp(dto: SendOtpDto) {

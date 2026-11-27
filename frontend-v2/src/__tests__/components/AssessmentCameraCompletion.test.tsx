@@ -5,17 +5,30 @@ import Page from "@/app/assessments/[id]/take/page";
 import { studentAssessmentsAPI } from "@/config/api";
 import { clearAssessmentFaceReference, setAssessmentFaceReference } from "@/lib/assessment-face-verification";
 import { releaseAssessmentStream } from "@/lib/assessment-media-session";
+import { engageOsKiosk, isLockdownClient } from "@/lib/lockdown-bridge";
 const replace = jest.fn();
 const mockRouter = { replace };
 jest.mock("react", () => ({ ...jest.requireActual("react"), use: () => ({ id: "exam" }) }));
 jest.mock("next/navigation", () => ({ useRouter: () => mockRouter }));
 jest.mock("@/config/api", () => ({ studentAssessmentsAPI: { getOverview: jest.fn().mockResolvedValue({ data: { assessment: { proctoring: { useCamera: true, useMicrophone: true } } } }), startAttempt: jest.fn(), submitAttempt: jest.fn(), saveProgress: jest.fn().mockResolvedValue({}) } }));
 jest.mock("@/components/assessment/DSAAssessmentEditor", () => () => null);
+jest.mock("@/lib/lockdown-bridge", () => ({
+  ...jest.requireActual("@/lib/lockdown-bridge"),
+  isLockdownClient: jest.fn().mockReturnValue(false),
+  isWindowsLockdownDevelopment: jest.fn().mockResolvedValue(true),
+  consumeLockdownLaunchToken: jest.fn().mockResolvedValue({
+    success: true,
+    attestation: { sessionId: "test-session" },
+  }),
+  engageOsKiosk: jest.fn(),
+  vaultReadAllAutosaves: jest.fn().mockResolvedValue([]),
+}));
 jest.mock("@/components/assessment/SafeExamBrowser", () => ({ children, onTerminate, onFullscreenEntered }: { children: React.ReactNode; onTerminate: () => void; onFullscreenEntered: () => void }) => <div><button onClick={onFullscreenEntered}>Enter Fullscreen</button>{children}<button onClick={onTerminate}>Force termination</button></div>);
 const getUserMedia = jest.fn();
 let videoStop: jest.Mock; let audioStop: jest.Mock;
 beforeEach(() => {
   jest.clearAllMocks(); videoStop = jest.fn(); audioStop = jest.fn();
+  jest.mocked(isLockdownClient).mockReturnValue(false);
   setAssessmentFaceReference("exam", { embedding: [0.1, 0.2], capturedAt: Date.now() });
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
   const video = { stop: videoStop, readyState: "live", label: "Built-in Webcam" };
@@ -37,6 +50,24 @@ async function renderAssessmentPage() {
   // This keeps its final state update inside Testing Library's act boundary.
   await waitFor(() => expect(screen.queryByText("Loading assessment settings…")).not.toBeInTheDocument());
 }
+
+it("does not start a desktop attempt if native fullscreen fails", async () => {
+  jest.mocked(isLockdownClient).mockReturnValue(true);
+  jest.mocked(studentAssessmentsAPI.getOverview).mockResolvedValueOnce({
+    data: { assessment: { proctoring: { mode: "non_proctored" } } },
+  });
+  jest.mocked(engageOsKiosk).mockRejectedValueOnce(new Error("Native fullscreen failed"));
+  jest.spyOn(console, "error").mockImplementation(() => {});
+
+  await act(async () => {
+    render(<Page params={Promise.resolve({ id: "exam" })} />);
+  });
+
+  await waitFor(() => expect(engageOsKiosk).toHaveBeenCalledTimes(1), { timeout: 5000 });
+  expect(await screen.findByText(/CodeSkill LockDown could not enter fullscreen/)).toBeInTheDocument();
+  expect(studentAssessmentsAPI.startAttempt).not.toHaveBeenCalled();
+});
+
 it("keeps both tracks active until the manual submission API resolves", async () => {
   await renderAssessmentPage();
   fireEvent.click(await screen.findByRole("button", { name: "Enter Fullscreen" }));

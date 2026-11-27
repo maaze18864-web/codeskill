@@ -379,7 +379,7 @@ export default function LockdownSystemCheckPage() {
               <button
                 onClick={() => {
                   const scheme =
-                    process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV === "true" &&
+                    process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV !== "false" &&
                     isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent)
                       ? "codeskill-exam-dev"
                       : "codeskill-lockdown";

@@ -108,7 +108,7 @@ export default function LockdownLaunchGate({
   useEffect(() => {
     let cancelled = false;
     const isLocalWindows =
-      process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV === "true" &&
+      process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV !== "false" &&
       isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent);
     setWindowsDevelopment(isLocalWindows);
     if (isLocalWindows) setPlatform("windows");
@@ -161,7 +161,7 @@ export default function LockdownLaunchGate({
       const token = authStorage.getAccessToken() || "";
       const target = `examId=${encodeURIComponent(examId)}${originParam}${mediaParams}`;
       const useDevScheme =
-        process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV === "true" &&
+        process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV !== "false" &&
         isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent);
       if (!useDevScheme) {
         window.location.assign(`codeskill-exam://start?${target}&token=${encodeURIComponent(token)}`);

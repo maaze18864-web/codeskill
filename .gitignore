@@ -106,6 +106,7 @@ uploads/
 # Local development database and service state
 .local-dev/
 frontend-v2/public/downloads/codeskill-lockdown-development-setup.exe
+codeskill-lockdown-windows/service/target/
 
 # Local load testing scripts and credentials
 scripts/k6/

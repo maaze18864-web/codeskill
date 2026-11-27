@@ -78,7 +78,6 @@ const setupNotes: Record<Platform, {
 interface LockdownLaunchGateProps {
   examId: string;
   examTitle?: string;
-  preview?: boolean;
   /** Whether the assessment requires camera access for proctoring. Defaults to true (safe). */
   requireCamera?: boolean;
   /** Whether the assessment requires microphone access for proctoring. Defaults to false. */
@@ -89,7 +88,6 @@ interface LockdownLaunchGateProps {
 export default function LockdownLaunchGate({
   examId,
   examTitle,
-  preview = false,
   requireCamera = true,
   requireMicrophone = false,
   onClientDetected,

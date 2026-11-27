@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import api, { studentAssessmentsAPI } from "@/config/api";
 import { useAuth } from "@/context/AuthContext";
-import { isLockdownClient, initializeLockdownAttestation } from "@/lib/lockdown-bridge";
+import { isLockdownClient, isWindowsLockdownClient, initializeLockdownAttestation } from "@/lib/lockdown-bridge";
 import LockdownLaunchGate from "@/components/assessment/LockdownLaunchGate";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -59,7 +59,7 @@ export default function AssessmentInstructionsPage({
 
   useEffect(() => {
     if (isLockdownClient() && id) {
-      void initializeLockdownAttestation(api, id, false);
+      void initializeLockdownAttestation(api, id, !isWindowsLockdownClient());
     }
   }, [id]);
 

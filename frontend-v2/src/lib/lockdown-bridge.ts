@@ -175,6 +175,14 @@ export function isLockdownClient(): boolean {
   );
 }
 
+export function isWindowsLockdownClient(): boolean {
+  return (
+    isLockdownClient()
+    && typeof navigator !== 'undefined'
+    && /\bWindows NT\b/i.test(navigator.userAgent || '')
+  );
+}
+
 let windowsDevelopmentBuild: Promise<boolean> | undefined;
 
 export function isWindowsLockdownDevelopment(): Promise<boolean> {
@@ -1034,6 +1042,9 @@ export async function initializeLockdownAttestation(
 
     return { success: true, sessionId: attestedSessionId };
   } catch (err: any) {
+    if (!isWindowsLockdownClient()) {
+      await releaseLockdownKiosk();
+    }
     return {
       success: false,
       error: err?.response?.data?.message || err?.message || 'Attestation failed',

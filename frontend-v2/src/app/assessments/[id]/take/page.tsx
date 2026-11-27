@@ -51,6 +51,7 @@ import { LockdownSessionStore } from "@/lib/lockdown-session-store";
 import { lockdownLogger } from "@/lib/lockdown-logger";
 import {
   isLockdownClient,
+  isWindowsLockdownClient,
   initializeLockdownAttestation,
   consumeLockdownLaunchToken,
   isWindowsLockdownDevelopment,
@@ -641,7 +642,7 @@ export default function TakeAssessmentPage({
       } catch (error) {
         console.error("Failed to load assessment proctoring settings:", error);
         if (!cancelled) {
-          if (isLockdownClient()) {
+          if (isWindowsLockdownClient()) {
             setSettingsError("Assessment settings could not be loaded. Check your connection and try again.");
           } else {
             setProctoring({});
@@ -855,7 +856,7 @@ export default function TakeAssessmentPage({
       if (isLockdownClient() && (!isLockdownActive || !attestedSessionId)) {
         console.info("[LockDown Start] Initializing native LockDown attestation for assessment:", id);
         try {
-          const attestRes = await initializeLockdownAttestation(api, id, false);
+          const attestRes = await initializeLockdownAttestation(api, id, !isWindowsLockdownClient());
           if (!attestRes.success) {
             console.error("[LockDown Start] Attestation failed:", attestRes.error);
             throw new Error(attestRes.error || "CodeSkill LockDown attestation verification failed.");
@@ -871,7 +872,7 @@ export default function TakeAssessmentPage({
         }
       }
 
-      if (isLockdownClient()) {
+      if (isWindowsLockdownClient()) {
         try {
           await engageOsKiosk();
           setIsNativeKioskEngaged(true);
@@ -1089,13 +1090,21 @@ export default function TakeAssessmentPage({
       responsesRef.current = initialResponses;
       setResponses(initialResponses);
       setLoadedAssessmentId(id);
+
+      if (isLockdownClient() && !isWindowsLockdownClient()) {
+        try {
+          await engageOsKiosk();
+        } catch (kioskErr) {
+          console.warn("Failed to engage OS kiosk:", kioskErr);
+        }
+      }
     } catch (err: any) {
       console.error("Failed to start assessment:", err);
       releaseAssessmentStream(id);
       const message = err?.response?.data?.message;
       const resolvedMessage = Array.isArray(message)
         ? message.join(" ")
-        : message || (isLockdownClient() ? err?.message : null)
+        : message || (isWindowsLockdownClient() ? err?.message : null)
           || "We could not start this assessment. Please check your attempt eligibility and try again.";
       lockdownLogger.error("ASSESSMENT_START", "start_attempt_failed", {
         assessmentId: id,
@@ -1255,7 +1264,9 @@ export default function TakeAssessmentPage({
           submittedAtMs: nowMs,
           submissionReceiptId: receiptId,
         });
-        await releaseLockdownKiosk();
+        if (isWindowsLockdownClient()) {
+          await releaseLockdownKiosk();
+        }
       } else {
         if (typeof router.push === "function") {
           router.push(`/assessments/${id}/result`);
@@ -2589,7 +2600,7 @@ export default function TakeAssessmentPage({
             >
               Try again
             </button>
-            {!isNativeKioskEngaged && (
+            {!(isNativeKioskEngaged && isWindowsLockdownClient()) && (
               <>
                 <Link
                   href={`/assessments/${id}`}
@@ -2611,7 +2622,7 @@ export default function TakeAssessmentPage({
             )}
           </div>
         </section>
-        {isNativeKioskEngaged && (
+        {isNativeKioskEngaged && isWindowsLockdownClient() && (
           <LockdownUtilityDock
             assessmentId={id}
             sessionId={attestedSessionId}

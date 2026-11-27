@@ -378,9 +378,11 @@ export default function LockdownSystemCheckPage() {
               </a>
               <button
                 onClick={() => {
-                  const scheme = isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent)
-                    ? "codeskill-exam-dev"
-                    : "codeskill-lockdown";
+                  const scheme =
+                    process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV === "true" &&
+                    isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent)
+                      ? "codeskill-exam-dev"
+                      : "codeskill-lockdown";
                   window.location.href = `${scheme}://system-check?origin=${encodeURIComponent(window.location.origin)}`;
                 }}
                 className="px-3.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-semibold text-xs shrink-0 hover:bg-amber-400 transition-colors cursor-pointer self-start sm:self-auto"

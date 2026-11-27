@@ -280,15 +280,9 @@ export default function LockdownLaunchGate({
               </p>
             </div>
 
-            {preview ? (
-              <a href={diagnosticsDeepLink} className={launchClassName}>
-                {launchLabel}
-              </a>
-            ) : (
-              <button type="button" disabled={launchPending} onClick={handleLaunchClick} className={launchClassName}>
-                {launchLabel}
-              </button>
-            )}
+            <button type="button" disabled={launchPending} onClick={handleLaunchClick} className={launchClassName}>
+              {launchLabel}
+            </button>
             {launchError && <p role="alert" className="text-sm text-destructive">{launchError}</p>}
 
             <div className="space-y-3 border-t border-border pt-4">

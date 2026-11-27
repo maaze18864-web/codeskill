@@ -60,10 +60,6 @@ pub fn release_os_kiosk_system() {
 
     #[cfg(target_os = "windows")]
     {
-        if crate::WINDOWS_DEVELOPMENT {
-            // No Windows desktop or shell changes were made by this build.
-            return;
-        }
         windows_impl::remove_keyboard_hook();
         windows_impl::disable_isolated_desktop();
         windows_impl::disable_shell_locked_mode();
@@ -251,17 +247,6 @@ pub fn enable_kiosk_mode(
     let app = window.app_handle().clone();
     let att_state = app.state::<AttestationState>();
 
-    #[cfg(target_os = "windows")]
-    if crate::WINDOWS_DEVELOPMENT {
-        // Local testing exercises the exam window without changing the desktop or shell.
-        if let Err(error) = lock_exam_window(&window) {
-            let _ = release_os_kiosk(window);
-            return Err(error);
-        }
-        KIOSK_ACTIVE.store(true, Ordering::SeqCst);
-        return Ok(());
-    }
-
     clear_os_clipboard();
     mark_kiosk_dirty(&app);
 
@@ -408,12 +393,6 @@ pub fn disable_kiosk_mode(window: tauri::WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 pub fn exit_lockdown_app(app: tauri::AppHandle) {
-    if crate::WINDOWS_DEVELOPMENT {
-        KIOSK_ACTIVE.store(false, Ordering::SeqCst);
-        let _ = crate::state_persistence::clear_persisted_exam_session(app.clone());
-        app.exit(0);
-        return;
-    }
     eprintln!("[CodeSkill LockDown IPC] exit_lockdown_app invoked - terminating platform process");
     release_os_kiosk_system();
     close_secondary_monitor_shields(&app);

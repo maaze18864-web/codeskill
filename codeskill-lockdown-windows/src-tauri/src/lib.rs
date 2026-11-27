@@ -10,7 +10,7 @@ pub mod system_dock;
 use attestation::AttestationState;
 use offline_vault::OfflineVaultState;
 use permissions_onboarding::StartupPermissionsState;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const WINDOWS_DEVELOPMENT: bool = cfg!(all(target_os = "windows", feature = "windows-development"));
 
@@ -968,6 +968,19 @@ pub fn run() {
             if cfg!(target_os = "windows") && window.label() == "exam-kiosk" && kiosk_os::is_kiosk_active() {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => api.prevent_close(),
+                    tauri::WindowEvent::Focused(false) => {
+                        let _ = window.emit(
+                            "lockdown:violation",
+                            serde_json::json!({
+                                "type": "tab_switch",
+                                "message": "Assessment window lost focus. Switching windows or desktops is not allowed."
+                            }),
+                        );
+                        let _ = window.unminimize();
+                        let _ = window.set_always_on_top(true);
+                        let _ = window.set_fullscreen(true);
+                        let _ = window.set_focus();
+                    }
                     tauri::WindowEvent::Focused(true) | tauri::WindowEvent::Resized(_) => {
                         if matches!(window.is_minimized(), Ok(true)) {
                             let _ = window.unminimize();

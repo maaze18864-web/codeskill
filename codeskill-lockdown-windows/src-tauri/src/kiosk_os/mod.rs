@@ -296,6 +296,7 @@ pub fn enable_kiosk_mode(
             lock_exam_window(&window)?;
             window.set_content_protected(true).map_err(|error| error.to_string())?;
             windows_impl::install_keyboard_hook()?;
+            windows_impl::start_clipboard_guard(app.clone());
 
             if proctoring_enabled.unwrap_or(true) {
                 windows_impl::enable_shell_locked_mode()?;
@@ -417,6 +418,10 @@ pub fn authorize_local_clipboard_copy() {
     #[cfg(target_os = "macos")]
     {
         macos_impl::authorize_local_clipboard_copy();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows_impl::authorize_local_clipboard_copy();
     }
 }
 

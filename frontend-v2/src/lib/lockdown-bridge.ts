@@ -183,6 +183,11 @@ export function isWindowsLockdownClient(): boolean {
   );
 }
 
+export function authorizeLocalClipboardCopy(): void {
+  if (!isWindowsLockdownClient()) return;
+  void tauriInvoke<void>('authorize_local_clipboard_copy').catch(() => {});
+}
+
 let windowsDevelopmentBuild: Promise<boolean> | undefined;
 
 export function isWindowsLockdownDevelopment(): Promise<boolean> {

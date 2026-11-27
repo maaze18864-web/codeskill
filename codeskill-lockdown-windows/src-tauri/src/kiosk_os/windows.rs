@@ -1,33 +1,49 @@
 use std::sync::Mutex;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::HHOOK;
-
-static KEYBOARD_HOOK: Mutex<Option<isize>> = Mutex::new(None);
-
-use super::{KIOSK_ACTIVE, log_diagnostic_entry};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx,
-    KBDLLHOOKSTRUCT, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    CallNextHookEx, DispatchMessageW, GetMessageW, PostThreadMessageW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN,
+    WM_QUIT, WM_SYSKEYDOWN,
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::System::StationsAndDesktops::{
     CreateDesktopW, SwitchDesktop, CloseDesktop, HDESK, OpenInputDesktop,
     DESKTOP_CONTROL_FLAGS, DESKTOP_CREATEWINDOW, DESKTOP_SWITCHDESKTOP, DESKTOP_WRITEOBJECTS,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+use super::{KIOSK_ACTIVE, log_diagnostic_entry};
 
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
+const VK_APPS: u32 = 0x5D;
 const VK_SNAPSHOT: u32 = 0x2C;
 const VK_TAB: u32 = 0x09;
 const VK_ESCAPE: u32 = 0x1B;
-const VK_F4: u32 = 0x73;
+const VK_SPACE: u32 = 0x20;
+const VK_LEFT: u32 = 0x25;
+const VK_RIGHT: u32 = 0x27;
+const VK_F1: u32 = 0x70;
+const VK_F10: u32 = 0x79;
+const VK_F12: u32 = 0x7B;
 const LLKHF_ALTDOWN: u32 = 0x20;
 
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static ISOLATED_DESKTOP: Mutex<Option<isize>> = Mutex::new(None);
 static PREV_DESKTOP: Mutex<Option<isize>> = Mutex::new(None);
 static EXPLORER_WATCHER_STOP: AtomicBool = AtomicBool::new(false);
 static CLIPBOARD_GUARD_STOP: AtomicBool = AtomicBool::new(false);
+static CLIPBOARD_GUARD_RUNNING: AtomicBool = AtomicBool::new(false);
+static EXPECTED_CLIPBOARD_SEQ: AtomicU32 = AtomicU32::new(0);
+static LOCAL_COPY_DEADLINE_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 unsafe extern "system" fn low_level_keyboard_proc(
     n_code: i32,
@@ -49,32 +65,46 @@ unsafe extern "system" fn low_level_keyboard_proc(
             let is_shift = (GetAsyncKeyState(0x10) as u16 & 0x8000) != 0;
             let is_win = (GetAsyncKeyState(0x5B) as u16 & 0x8000) != 0 || (GetAsyncKeyState(0x5C) as u16 & 0x8000) != 0;
 
-            // 1. Block Escape
-            if vk == VK_ESCAPE {
+            // 1. Block Escape, Windows keys, Apps/context-menu key, and PrintScreen
+            if vk == VK_ESCAPE
+                || vk == VK_LWIN
+                || vk == VK_RWIN
+                || vk == VK_APPS
+                || vk == VK_SNAPSHOT
+                || is_win
+            {
                 return LRESULT(1);
             }
 
-            // 2. Block Windows keys
-            if vk == VK_LWIN || vk == VK_RWIN {
+            // 2. Block Function keys (F1..F12, including Alt+F4, Shift+F10, F11, F12)
+            if (VK_F1..=VK_F12).contains(&vk) {
                 return LRESULT(1);
             }
 
-            // 3. Block PrintScreen / Win+Shift+S
-            if vk == VK_SNAPSHOT || (is_win && is_shift && (vk == 0x53 || vk == 0x73)) {
+            // 3. Block Alt combinations (Alt+Tab, Alt+Esc, Alt+Space, Alt+Left/Right)
+            if is_alt
+                && (vk == VK_TAB
+                    || vk == VK_ESCAPE
+                    || vk == VK_SPACE
+                    || vk == VK_LEFT
+                    || vk == VK_RIGHT)
+            {
                 return LRESULT(1);
             }
 
-            // 4. Block Alt combinations (Alt+Tab, Alt+Esc, Alt+F4)
-            if is_alt && (vk == VK_TAB || vk == VK_ESCAPE || vk == VK_F4) {
-                return LRESULT(1);
-            }
-
-            // 5. Block Ctrl combinations (Ctrl+Esc, Ctrl+Shift+Esc, Ctrl+C/V/X outside editor)
+            // 4. Block Shift+F10 (already covered above) and Ctrl browser/system shortcuts.
+            // Ctrl+C / Ctrl+V / Ctrl+X (without Shift) are passed to WebView2 so
+            // SafeExamBrowser.tsx can allow them inside the code editor and block them outside.
             if is_ctrl {
-                if vk == VK_ESCAPE || (is_shift && vk == VK_ESCAPE) {
+                if vk == VK_ESCAPE || vk == VK_TAB {
                     return LRESULT(1);
                 }
-                if vk == 0x43 || vk == 0x56 || vk == 0x58 {
+                if is_shift && matches!(vk, 0x43 | 0x49 | 0x4A | 0x4B | 0x4E | 0x54) {
+                    // Ctrl+Shift+C/I/J/K/N/T (DevTools, private window, reopen tab)
+                    return LRESULT(1);
+                }
+                if matches!(vk, 0x47 | 0x48 | 0x4A | 0x4C | 0x4E | 0x4F | 0x50 | 0x52 | 0x53 | 0x54 | 0x55 | 0x57) {
+                    // Ctrl+G/H/J/L/N/O/P/R/S/T/U/W
                     return LRESULT(1);
                 }
             }
@@ -85,32 +115,50 @@ unsafe extern "system" fn low_level_keyboard_proc(
 
 pub fn install_keyboard_hook() -> Result<(), String> {
     remove_keyboard_hook();
-    unsafe {
-        let hook = SetWindowsHookExW(
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    std::thread::spawn(move || unsafe {
+        let tid = GetCurrentThreadId();
+        let hook = match SetWindowsHookExW(
             WH_KEYBOARD_LL,
             Some(low_level_keyboard_proc),
             HINSTANCE::default(),
             0,
-        ).map_err(|e| format!("Failed to set WH_KEYBOARD_LL hook: {}", e))?;
+        ) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = tx.send(Err(format!("Failed to set WH_KEYBOARD_LL hook: {e}")));
+                return;
+            }
+        };
 
-        let mut lock = KEYBOARD_HOOK.lock().map_err(|_| "Failed to lock KEYBOARD_HOOK")?;
-        *lock = Some(hook.0 as isize);
-        prevent_display_sleep();
-        start_clipboard_guard();
-        set_registry_policies(true);
-        Ok(())
-    }
+        HOOK_THREAD_ID.store(tid, Ordering::SeqCst);
+        let _ = tx.send(Ok(()));
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        let _ = UnhookWindowsHookEx(hook);
+        HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+    });
+
+    rx.recv()
+        .map_err(|_| "Keyboard hook thread exited unexpectedly".to_string())??;
+    prevent_display_sleep();
+    set_registry_policies(true);
+    Ok(())
 }
 
 pub fn remove_keyboard_hook() {
     allow_display_sleep();
     stop_clipboard_guard();
     set_registry_policies(false);
-    if let Ok(mut lock) = KEYBOARD_HOOK.lock() {
-        if let Some(h) = lock.take() {
-            unsafe {
-                let _ = UnhookWindowsHookEx(HHOOK(h as *mut core::ffi::c_void));
-            }
+    let tid = HOOK_THREAD_ID.swap(0, Ordering::SeqCst);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -132,22 +180,63 @@ pub fn allow_display_sleep() {
 }
 
 pub fn clear_clipboard() {
-    use windows::Win32::System::DataExchange::{OpenClipboard, EmptyClipboard, CloseClipboard};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
+    };
     unsafe {
         if OpenClipboard(HWND::default()).is_ok() {
             let _ = EmptyClipboard();
             let _ = CloseClipboard();
         }
+        EXPECTED_CLIPBOARD_SEQ.store(GetClipboardSequenceNumber(), Ordering::SeqCst);
     }
 }
 
-pub fn start_clipboard_guard() {
+pub fn authorize_local_clipboard_copy() {
+    use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    LOCAL_COPY_DEADLINE_MS.store(now_epoch_ms().saturating_add(1500), Ordering::SeqCst);
+    unsafe {
+        EXPECTED_CLIPBOARD_SEQ.store(GetClipboardSequenceNumber(), Ordering::SeqCst);
+    }
+}
+
+pub fn start_clipboard_guard(app: tauri::AppHandle) {
+    use tauri::Emitter;
+    use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+
+    clear_clipboard();
     CLIPBOARD_GUARD_STOP.store(false, Ordering::SeqCst);
-    std::thread::spawn(|| {
+    if CLIPBOARD_GUARD_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    std::thread::spawn(move || {
+        let mut last_violation_ms: u64 = 0;
         while !CLIPBOARD_GUARD_STOP.load(Ordering::SeqCst) {
-            clear_clipboard();
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            let seq = unsafe { GetClipboardSequenceNumber() };
+            let expected = EXPECTED_CLIPBOARD_SEQ.load(Ordering::SeqCst);
+            if seq != expected {
+                let now = now_epoch_ms();
+                if now <= LOCAL_COPY_DEADLINE_MS.load(Ordering::SeqCst) {
+                    EXPECTED_CLIPBOARD_SEQ.store(seq, Ordering::SeqCst);
+                } else {
+                    clear_clipboard();
+                    if now.saturating_sub(last_violation_ms) > 2000 {
+                        last_violation_ms = now;
+                        log_diagnostic_entry("WARN", "SECURITY", "External clipboard activity blocked and cleared");
+                        let _ = app.emit(
+                            "lockdown:violation",
+                            serde_json::json!({
+                                "type": "clipboard_tamper",
+                                "message": "External clipboard changes are blocked during the exam."
+                            }),
+                        );
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
         }
+        CLIPBOARD_GUARD_RUNNING.store(false, Ordering::SeqCst);
     });
 }
 

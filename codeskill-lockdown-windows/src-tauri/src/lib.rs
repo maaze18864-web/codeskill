@@ -282,7 +282,7 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
 
                 let startup_state = app.state::<StartupPermissionsState>();
                 if let Ok(mut pending) = startup_state.pending_launch_url.lock() {
-                    *pending = None;
+                    *pending = Some(target_url.clone());
                 }
 
                 // If onboarding already complete, lock assessment and proceed immediately

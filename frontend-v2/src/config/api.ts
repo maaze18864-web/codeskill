@@ -241,6 +241,7 @@ api.interceptors.response.use(
     ) {
       const pathname = window.location.pathname;
       const usesDesktopHandoff = usesWindowsDesktopProxy();
+      const signInPath = pathname.startsWith("/admin/") ? "/admin/login" : "/login";
       const isAuthPage =
         pathname === "/login" ||
         pathname === "/register" ||
@@ -294,7 +295,7 @@ api.interceptors.response.use(
               pathname === "/problems" ||
               pathname.startsWith("/problems/");
             if (!isPublicPage && !usesDesktopHandoff) {
-              window.location.href = "/login";
+              window.location.href = signInPath;
             }
           }
           return Promise.reject(refreshErr);
@@ -311,7 +312,7 @@ api.interceptors.response.use(
           pathname === "/problems" ||
           pathname.startsWith("/problems/");
         if (!isPublicPage && !usesDesktopHandoff) {
-          window.location.href = "/login";
+          window.location.href = signInPath;
         }
       }
     }

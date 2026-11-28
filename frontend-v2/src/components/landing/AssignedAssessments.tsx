@@ -29,7 +29,7 @@ export function AssignedAssessments() {
   const current = result?.key === requestKey ? result : undefined;
   return <div id="your-assessments" className="space-y-5 border-t border-border pt-8">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><p className="text-xs uppercase tracking-wider text-primary font-semibold">Your next challenge</p><h3 className="text-xl font-semibold mt-1">Your assessments</h3></div>
+      <h3 className="text-xl font-semibold">Your assessments</h3>
       <Link href="/assessments" className="inline-flex items-center gap-2 text-sm font-semibold text-primary">View all assessments <ArrowRight className="w-4 h-4" /></Link>
     </div>
     {authLoading ? <p role="status" className="text-sm text-muted-foreground">Loading assessments…</p>

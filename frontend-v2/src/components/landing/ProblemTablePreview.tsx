@@ -54,6 +54,9 @@ export function ProblemTablePreview() {
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
               Problems
             </h2>
+            <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400">
+              Curated algorithmic challenges categorized by concept and difficulty.
+            </p>
           </div>
 
           <Link
@@ -86,10 +89,10 @@ export function ProblemTablePreview() {
                 type="button"
                 onClick={() => setFilterDifficulty(diff)}
                 aria-pressed={filterDifficulty === diff}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                className={`px-3 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
                   filterDifficulty === diff
-                    ? "bg-black text-white dark:bg-white dark:text-black font-semibold"
-                    : "bg-background text-neutral-600 dark:text-neutral-400 hover:text-foreground border border-border"
+                    ? "bg-black text-white dark:bg-white dark:text-black border-transparent"
+                    : "bg-background text-neutral-600 dark:text-neutral-400 hover:text-foreground border-border"
                 }`}
               >
                 {diff}
@@ -99,39 +102,46 @@ export function ProblemTablePreview() {
         </div>
 
         {/* LeetCode-style Problem Table */}
-        <div className="rounded-md border border-border bg-card overflow-x-auto max-w-full">
-          <table className="w-full min-w-[480px] sm:min-w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-border bg-neutral-50 dark:bg-neutral-900/50 text-neutral-500 font-medium">
-                <th className="py-2.5 px-4 w-10 text-center">Status</th>
+        <div className="h-[17.625rem] max-w-full overflow-auto rounded-md border border-border bg-card">
+          <table className="w-full min-w-[36rem] table-fixed border-collapse text-left text-xs">
+            <thead className="sticky top-0 z-10 bg-card">
+              <tr className="h-10 whitespace-nowrap border-b border-border bg-neutral-50 dark:bg-neutral-900/50 text-neutral-500 font-medium">
+                <th className="py-2.5 px-4 w-16 text-center">Status</th>
                 <th className="py-2.5 px-4">Title</th>
                 <th className="py-2.5 px-4 w-32">Difficulty</th>
                 <th className="py-2.5 px-4 w-28">Acceptance</th>
                 <th className="py-2.5 px-4 w-24 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody className="divide-y divide-border" aria-busy={loading}>
               {loading && (
-                <tr><td colSpan={5} className="py-6 px-4 text-center text-neutral-600 dark:text-neutral-400" role="status">Loading problems…</td></tr>
+                <tr><td colSpan={5} className="h-60 px-4 text-center text-neutral-600 dark:text-neutral-400" role="status">Loading problems…</td></tr>
               )}
               {error && (
-                <tr><td colSpan={5} className="py-6 px-4 text-center">
+                <tr><td colSpan={5} className="h-60 px-4 text-center">
                   <span role="alert" className="text-red-600 dark:text-red-400">Problems could not be loaded.</span>{" "}
                   <button type="button" onClick={() => setRetry(value => value + 1)} className="underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground">Try again</button>
                 </td></tr>
               )}
+              {!loading && !error && problems.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="h-60 px-4 text-center text-muted-foreground">
+                    <span role="status">No matching problems.</span>
+                  </td>
+                </tr>
+              )}
               {problems.map((prob) => (
                 <tr
                   key={prob.id}
-                  className="hover:bg-neutral-50 dark:hover:bg-neutral-900/40 transition-colors"
+                  className="h-12 motion-safe:animate-[problem-preview-fade_160ms_ease-out] hover:bg-neutral-50 dark:hover:bg-neutral-900/40 transition-colors"
                 >
-                  <td className="py-3 px-4 text-center">
+                  <td className="py-2 px-4 text-center">
                     <ProblemProgressMark status={progress[prob.id]} className="w-4 h-4 mx-auto" />
                   </td>
-                  <td className="py-3 px-4 font-medium text-foreground">
+                  <td className="truncate py-2 px-4 font-medium text-foreground">
                     {prob.slug ? <Link href={`/problems/${encodeURIComponent(prob.slug)}`} className="hover:underline">{prob.title}</Link> : prob.title}
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="py-2 px-4">
                     <span
                       className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${
                         prob.difficulty === "Easy"
@@ -144,10 +154,10 @@ export function ProblemTablePreview() {
                       {prob.difficulty}
                     </span>
                   </td>
-                  <td className="py-3 px-4 font-mono text-neutral-600 dark:text-neutral-400">
+                  <td className="py-2 px-4 font-mono text-neutral-600 dark:text-neutral-400">
                     {prob.stats.acceptanceRate > 0 ? `${prob.stats.acceptanceRate}%` : "—"}
                   </td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-2 px-4 text-right">
                     {prob.slug && <Link
                       href={`/problems/${encodeURIComponent(prob.slug)}`}
                       className="px-2.5 py-1 rounded border border-border bg-background hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[11px] font-medium text-foreground transition-colors inline-block"

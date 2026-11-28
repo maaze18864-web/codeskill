@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { BarChart3, Trophy, Flame, CheckCircle2, TrendingUp, Sparkles, Activity } from "lucide-react";
+import { BarChart3, Trophy, Flame, CheckCircle2, TrendingUp, Sparkles } from "lucide-react";
 import { motion } from "framer-motion";
 import { ContributionSkyline, type ContributionDay, dayMs, DAY_MS, toKey } from "@/components/ui/contribution-skyline";
 
@@ -83,10 +83,6 @@ export function StudentAnalyticsPreview() {
 
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto space-y-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-border bg-muted/60 text-foreground text-xs font-semibold uppercase tracking-wider">
-            <Activity className="w-3.5 h-3.5 text-primary" />
-            <span>Telemetry &amp; Progress Insights</span>
-          </div>
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
             Track coding progress in real-time.
           </h2>
@@ -222,7 +218,7 @@ export function StudentAnalyticsPreview() {
               unit="problem"
               unitPlural="problems"
               palette="github"
-              defaultView="3d"
+              defaultView="2d"
               heightScale={1.1}
               title={
                 <div className="flex flex-wrap items-center gap-2.5">

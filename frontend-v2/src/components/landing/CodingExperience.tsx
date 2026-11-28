@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { CheckCircle2, Play, Code2, Sparkles, Terminal } from "lucide-react";
+import { CheckCircle2, Play, Sparkles, Terminal } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 const CODE_RENDERERS: Record<string, React.ReactNode> = {
@@ -398,15 +398,11 @@ export function CodingExperience() {
   };
 
   return (
-    <section className="w-full py-16 sm:py-20 px-4 sm:px-6 md:px-8 border-b border-border bg-background text-foreground">
+    <section id="coding-demo" className="w-full scroll-mt-20 py-16 sm:py-20 px-4 sm:px-6 md:px-8 border-b border-border bg-background text-foreground">
       <div className="max-w-4xl mx-auto space-y-8">
         
         {/* Section Header */}
         <div className="text-center max-w-xl mx-auto space-y-2.5">
-          <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full border border-border bg-muted/60 text-foreground text-xs font-semibold uppercase tracking-wider">
-            <Code2 className="w-3.5 h-3.5 text-primary" />
-            <span>Online Judge</span>
-          </div>
 
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
             Code. Run. Improve.
@@ -435,7 +431,7 @@ export function CodingExperience() {
             </div>
 
             {/* 2. Interactive Hover Effects on Language Tabs */}
-            <div className="flex items-center gap-1.5">
+            <div id="demo-languages" className="flex scroll-mt-20 flex-wrap items-center gap-1.5">
               {Object.keys(CODE_RENDERERS).map((item) => {
                 const isActive = lang === item;
                 return (

@@ -716,7 +716,7 @@ export default function ProblemWorkspace({ params }: { params: Promise<{ id: str
 
   if (loading || (problem && !sourceReady)) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-background">
+      <div className="h-full w-full flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-4">
           <Spinner className="w-8 h-8 text-indigo-500 animate-spin" />
           <p className="text-sm text-muted-foreground animate-pulse">Loading problem...</p>
@@ -727,7 +727,7 @@ export default function ProblemWorkspace({ params }: { params: Promise<{ id: str
 
   if (!problem) {
     return (
-      <div className="h-screen flex flex-col items-center justify-center bg-background text-foreground gap-4">
+      <div className="h-full flex flex-col items-center justify-center bg-background text-foreground gap-4">
         <div className="w-16 h-16 rounded-2xl bg-muted/50 flex items-center justify-center mb-2">
           <XCircle className="w-8 h-8 text-muted-foreground" />
         </div>
@@ -755,7 +755,7 @@ export default function ProblemWorkspace({ params }: { params: Promise<{ id: str
     : null;
 
   return (
-    <div ref={containerRef} className={`${workspaceStyles.workspace} codeskill-problem-workspace flex flex-col h-dvh bg-background overflow-hidden font-sans text-foreground relative`}>
+    <div ref={containerRef} className={`${workspaceStyles.workspace} codeskill-problem-workspace flex flex-col h-full bg-background overflow-hidden font-sans text-foreground relative`}>
       
 
         {/* ─── TOP NAVBAR ─────────────────────────────────────────────────── */}

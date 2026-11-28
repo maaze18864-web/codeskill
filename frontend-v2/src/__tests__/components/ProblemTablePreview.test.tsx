@@ -26,7 +26,7 @@ it("shows only problems returned by the public coding catalog", async () => {
 it("keeps the table empty when the database has no published coding problems", async () => {
   getAll.mockResolvedValueOnce({ data: { data: [], total: 0 } } as Response);
   render(<ProblemTablePreview />);
-  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  expect(await screen.findByText("No matching problems.")).toBeInTheDocument();
   expect(screen.queryAllByRole("link", { name: "Solve" })).toHaveLength(0);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

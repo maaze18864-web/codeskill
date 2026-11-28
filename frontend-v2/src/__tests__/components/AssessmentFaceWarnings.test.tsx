@@ -42,9 +42,20 @@ jest.mock("@/lib/lockdown-bridge", () => ({
   detectClientPlatform: () => "macos",
   consumeLockdownLaunchToken: jest.fn(async () => ({ success: true })),
   initializeLockdownAttestation: jest.fn(async () => ({ success: true, sessionId: "mac-session" })),
+  engageOsKiosk: jest.fn(async () => {}),
   listenToLockdownViolation: jest.fn(async () => () => {}),
   listenToDeepLinkLaunch: jest.fn(async () => () => {}),
 }));
+jest.mock("@/lib/offline-autosave-queue", () => ({ offlineAutosaveQueue: {
+  onStatusChange: () => () => {},
+  hydrate: jest.fn(),
+  enqueue: jest.fn(),
+  getPendingCount: jest.fn(() => 0),
+  flush: jest.fn(async () => true),
+  purgeAll: jest.fn(async () => {}),
+  discardQuestions: jest.fn(async () => {}),
+  forceSyncNow: jest.fn(async () => true),
+} }));
 jest.mock("@/lib/lockdown-logger", () => ({ lockdownLogger: {
   error: jest.fn(), warn: jest.fn(), info: jest.fn(), uploadDiagnosticsSnapshot: jest.fn(),
 } }));

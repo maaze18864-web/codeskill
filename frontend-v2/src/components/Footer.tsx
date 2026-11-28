@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { CodeSkillFooterAnimation } from "@/components/ui/codeskill-footer-animation";
+import { FooterSectionView } from "@/components/ui/footer-section";
 
 export function Footer() {
   const pathname = usePathname();
@@ -20,10 +20,7 @@ export function Footer() {
 
   return (
     <div className="w-full bg-background mt-auto print-hidden">
-      <CodeSkillFooterAnimation
-        brandName="CodeSkill"
-        showGiantText={pathname === "/"}
-      />
+      <FooterSectionView />
     </div>
   );
 }

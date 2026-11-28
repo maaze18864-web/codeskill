@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Trophy, Medal, ArrowRight, Sparkles, UserCheck } from "lucide-react";
+import { Medal, ArrowRight, UserCheck } from "lucide-react";
 
 export function LeaderboardPreview() {
   const topStudents = [
@@ -17,14 +17,11 @@ export function LeaderboardPreview() {
       <div className="max-w-7xl mx-auto space-y-10">
         
         {/* Section Header */}
-        <div className="text-center max-w-xl mx-auto space-y-2.5">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border text-[11px] font-medium uppercase tracking-wider">
-            <Trophy className="w-3.5 h-3.5 text-primary" /> Platform Standings
-          </div>
+        <div className="text-center max-w-5xl mx-auto space-y-2.5">
           <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
             Rankings and peer benchmarks
           </h2>
-          <p className="text-sm text-muted-foreground leading-relaxed">
+          <p className="mx-auto max-w-xl text-sm text-muted-foreground leading-relaxed">
             Measure your algorithmic proficiency and compare solved challenges with peers.
           </p>
         </div>
@@ -34,12 +31,7 @@ export function LeaderboardPreview() {
           
           {/* Table Header Controls */}
           <div className="p-4 sm:px-6 border-b border-border flex items-center justify-between bg-muted/20">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-foreground">Top Solvers</span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-                <Sparkles className="w-3 h-3" /> Live
-              </span>
-            </div>
+            <span className="text-xs font-semibold text-foreground">Leaderboard preview</span>
             <Link
               href="/leaderboard"
               className="text-xs font-medium text-primary hover:underline flex items-center gap-1"

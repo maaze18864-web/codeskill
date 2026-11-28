@@ -3,11 +3,6 @@ import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
 import { Footer } from '@/components/Footer';
 
-jest.mock('framer-motion', () => ({
-  useReducedMotion: () => true,
-  motion: { div: ({ children, className }: { children: React.ReactNode; className?: string }) => <div className={className}>{children}</div> },
-}));
-
 // Mock Next.js routing
 jest.mock('next/navigation', () => ({
   usePathname: jest.fn(),
@@ -15,26 +10,18 @@ jest.mock('next/navigation', () => ({
 import { usePathname } from 'next/navigation';
 
 describe('Footer Component', () => {
-  it('renders correctly on landing page with giant typography', () => {
-    jest.mocked(usePathname).mockReturnValue('/');
+  it.each(['/', '/contests', '/assessments', '/problems', '/privacy'])(
+    'shows the same compact footer on %s',
+    (pathname) => {
+      jest.mocked(usePathname).mockReturnValue(pathname);
+      render(<Footer />);
 
-    const { container } = render(<Footer />);
-
-    // Check for logo text or trademark
-    expect(screen.getByText(/© 2026/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Privacy Policy', exact: true })).toBeInTheDocument();
-    expect(container.querySelector('#giant')).toBeInTheDocument();
-  });
-
-  it('renders standard footer without giant typography on non-landing pages', () => {
-    jest.mocked(usePathname).mockReturnValue('/contests');
-
-    const { container } = render(<Footer />);
-
-    expect(screen.getByText(/© 2026/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Privacy Policy', exact: true })).toBeInTheDocument();
-    expect(container.querySelector('#giant')).not.toBeInTheDocument();
-  });
+      expect(screen.getByRole('img', { name: 'CodeSkill by Chandigarh University' })).toBeInTheDocument();
+      expect(screen.getByRole('navigation', { name: 'Footer' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
+      expect(screen.queryByText('Proctored & Verified Examination Infrastructure')).not.toBeInTheDocument();
+    },
+  );
 
   it('hides the footer on workspace/editor pages', () => {
     jest.mocked(usePathname).mockReturnValue('/problems/two-sum');

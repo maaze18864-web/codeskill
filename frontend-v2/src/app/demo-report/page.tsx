@@ -3,7 +3,6 @@
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { StudentResultReport, StudentResult } from "@/components/pdf/StudentResultReport";
-import Navbar from "@/components/Navbar";
 import { Download, CheckCircle2, ShieldCheck, Printer } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -76,7 +75,6 @@ export default function DemoReportPage() {
 
   return (
     <div className="min-h-screen bg-background flex flex-col font-sans">
-      <Navbar />
       <main className="flex-1 container max-w-5xl mx-auto px-4 py-8 flex flex-col mt-20 space-y-6">
         
         {/* Header Strip with Branding & Download Button */}

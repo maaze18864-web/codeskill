@@ -892,6 +892,48 @@ body {
   background-color: hsl(var(--card) / 0.94);
 }
 
+/* Increase neutral surface and control contrast in the light admin workspace. */
+:root:not(.dark) .admin-main {
+  --muted: 215 23% 91%;
+  --secondary: 215 23% 90%;
+  --border: 215 19% 83%;
+  --input: 215 13% 51%;
+  --admin-neutral-panel: hsl(215 25% 94%);
+  --admin-neutral-control: hsl(215 24% 92%);
+  --admin-neutral-hover: hsl(215 24% 87%);
+}
+
+:root:not(.dark) .admin-main :is(div, fieldset)[class~="bg-background"][class~="border"][class*="rounded-"] {
+  background-color: var(--admin-neutral-panel);
+}
+
+:root:not(.dark) .admin-main :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not(:disabled, :focus-visible, [type="hidden"]) {
+  border-color: hsl(var(--input));
+}
+
+:root:not(.dark) .admin-main :is(button, a, [role="combobox"])[class~="border-border"]:is(
+  [class~="bg-background"], [class~="bg-muted"], [class~="bg-secondary"], [class~="bg-card"], [class~="hover:bg-muted"]
+):not(.admin-action, :disabled, [aria-disabled="true"], [class~="bg-primary"], [class~="bg-destructive"]) {
+  border-color: hsl(var(--input));
+  background-color: var(--admin-neutral-control) !important;
+  background-image: none !important;
+}
+
+:root:not(.dark) .admin-main :is(button, a, [role="combobox"])[class~="border-border"]:is(
+  [class~="bg-background"], [class~="bg-muted"], [class~="bg-secondary"], [class~="bg-card"], [class~="hover:bg-muted"]
+):not(.admin-action, :disabled, [aria-disabled="true"], [class~="bg-primary"], [class~="bg-destructive"]):hover {
+  background-color: var(--admin-neutral-hover) !important;
+}
+
+:root:not(.dark) .admin-main input[type="checkbox"]:not(:checked, :disabled) + div[class~="bg-muted"][class~="rounded-full"] {
+  background-color: hsl(215 13% 51%);
+}
+
+:root:not(.dark) .admin-main input[type="checkbox"]:focus-visible + div[class~="bg-muted"][class~="rounded-full"] {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+}
+
 .admin-main :is(input, select, textarea):focus-visible {
   border-color: hsl(var(--primary) / 0.58);
   box-shadow: 0 0 0 3px hsl(var(--primary) / 0.1);

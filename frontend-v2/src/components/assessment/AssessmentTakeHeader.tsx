@@ -124,7 +124,7 @@ export const AssessmentTakeHeader = memo(function AssessmentTakeHeader({
             </p>
           )}
         </div>
-        {compactLockdown && (
+        {compactLockdown && onPreviousQuestion && onNextQuestion && (
           <nav aria-label="Question navigation" className="flex items-center gap-0.5">
             <button type="button" aria-label="Previous question" title="Previous question" onClick={onPreviousQuestion} disabled={previousQuestionDisabled}
               className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30">

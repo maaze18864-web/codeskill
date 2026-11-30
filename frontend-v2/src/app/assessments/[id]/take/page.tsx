@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState, useRef, use, useCallback, Fragment, useMemo, useContext, useSyncExternalStore, memo } from "react";
+import { useEffect, useEffectEvent, useState, useRef, use, useCallback, Fragment, useMemo, useContext, useSyncExternalStore } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { enterDocumentFullscreen, fullscreenEvents, isDocumentFullscreen } from "@/lib/fullscreen";
 import { useRouter } from "next/navigation";
@@ -158,7 +158,6 @@ interface ViolationEvent {
 const MAX_FACE_WARNINGS = 5;
 
 const subscribeToHydration = () => () => { };
-const MacLockdownEditor = memo(DSAAssessmentEditor);
 
 function subscribeToConnection(onChange: () => void) {
   window.addEventListener("online", onChange);
@@ -214,7 +213,6 @@ export default function TakeAssessmentPage({
 
 function AssessmentAttempt({ id }: { id: string }) {
   const compactLockdown = isLockdownClient() && detectClientPlatform() === "macos";
-  const CodingEditor = compactLockdown ? MacLockdownEditor : DSAAssessmentEditor;
   const router = useRouter();
   const authContext = useContext(AuthContext);
   const user = authContext?.user;
@@ -770,6 +768,7 @@ function AssessmentAttempt({ id }: { id: string }) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
 
+  const editorDraftFlushRef = useRef<(() => void) | null>(null);
   const draftDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const pendingMacCodingSave = useRef<(() => void) | null>(null);
 
@@ -779,6 +778,7 @@ function AssessmentAttempt({ id }: { id: string }) {
   }
 
   const flushDraftToState = useCallback(() => {
+    editorDraftFlushRef.current?.();
     if (draftDebounceRef.current) {
       clearTimeout(draftDebounceRef.current);
       draftDebounceRef.current = null;
@@ -793,6 +793,13 @@ function AssessmentAttempt({ id }: { id: string }) {
       if (draftDebounceRef.current) clearTimeout(draftDebounceRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!compactLockdown) return;
+    const checkpointDraft = () => editorDraftFlushRef.current?.();
+    window.addEventListener("pagehide", checkpointDraft);
+    return () => window.removeEventListener("pagehide", checkpointDraft);
+  }, [compactLockdown]);
 
   const tabSwitchesRef = useRef(tabSwitches);
   tabSwitchesRef.current = tabSwitches;
@@ -854,6 +861,7 @@ function AssessmentAttempt({ id }: { id: string }) {
       }
 
       // Sync with server immediately
+      editorDraftFlushRef.current?.();
       const progressQuestions = lockQuestionsSequentially
         ? questions.filter((_, index) => index === permittedQuestionIndex)
         : lockSectionsSequentially
@@ -1694,6 +1702,7 @@ function AssessmentAttempt({ id }: { id: string }) {
     if (isLoading || loadedAssessmentId !== id || isExamSubmitted) return;
 
     const autosaveInterval = setInterval(async () => {
+      editorDraftFlushRef.current?.();
       const currentFingerprint = JSON.stringify(responsesRef.current)
         + `:${violationsRef.current.length}`
         + (lockQuestionsSequentially ? `:${permittedQuestionIndex}` : `:${currentIndex}`);
@@ -1962,7 +1971,7 @@ function AssessmentAttempt({ id }: { id: string }) {
           status,
         },
       };
-      // 1. Synchronously update ref: timed autosaves, navigation, and submission always have up-to-date code
+      // Keep the latest editor snapshot available to navigation and save handlers.
       responsesRef.current = next;
       if (compactLockdown && attemptIdRef.current !== "attempt") {
         checkpointMacAssessmentDraft(attemptIdRef.current, currentQ._id, {
@@ -1970,7 +1979,7 @@ function AssessmentAttempt({ id }: { id: string }) {
         });
       }
 
-      // 2. Debounce parent state re-render by 400ms so fast typing doesn't choke React on low-spec CPUs
+      // Coalesce progress saves, including consecutive language changes.
       if (draftDebounceRef.current) clearTimeout(draftDebounceRef.current);
       const saveDraft = () => {
         void offlineAutosaveQueue.enqueue({
@@ -2927,9 +2936,9 @@ function AssessmentAttempt({ id }: { id: string }) {
             maxTabSwitches={maxTabSwitches}
             submitDisabled={(isSequentialActive && !isLastQuestion) || (isSectionLockActive && Boolean(activeSection))}
             onToggleSidebar={toggleQuestionSidebar}
-            onPreviousQuestion={compactLockdown ? handlePreviousQuestion : undefined}
-            onNextQuestion={compactLockdown ? handleSaveAndNext : undefined}
-            previousQuestionDisabled={isNavigating || isSequentialActive || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
+            onPreviousQuestion={compactLockdown && !isSequentialActive ? handlePreviousQuestion : undefined}
+            onNextQuestion={compactLockdown && !isSequentialActive ? handleSaveAndNext : undefined}
+            previousQuestionDisabled={isNavigating || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
             nextQuestionDisabled={isNavigating || isLastQuestion}
             onToggleFullscreen={toggleFullscreen}
             onSubmit={openSubmitModal}
@@ -3166,7 +3175,19 @@ function AssessmentAttempt({ id }: { id: string }) {
                   </div>
                 )}
                 {isCodingQuestion ? (
-                  <CodingEditor assessmentId={id} macLockdown={compactLockdown} readingScale={readingScale} key={currentQ._id} question={currentQ} savedResponse={responses[currentQ._id]} onDraftChange={handleCodingDraft} onSave={handleSaveCodingQuestion} onControlsChange={compactLockdown ? undefined : setCodingControls} blockCopyPaste={proctoring?.blockCopyPaste !== false} />
+                  <DSAAssessmentEditor
+                    key={currentQ._id}
+                    assessmentId={id}
+                    macLockdown={compactLockdown}
+                    readingScale={readingScale}
+                    question={currentQ}
+                    savedResponse={responses[currentQ._id]}
+                    flushDraftRef={editorDraftFlushRef}
+                    onDraftChange={handleCodingDraft}
+                    onSave={handleSaveCodingQuestion}
+                    onControlsChange={compactLockdown ? undefined : setCodingControls}
+                    blockCopyPaste={proctoring?.blockCopyPaste !== false}
+                  />
                 ) : (
                   <ResizableAssessmentPanels key={currentQ._id} className="rounded-2xl border border-border bg-card">
                     <section aria-label="Question statement" tabIndex={0} className="assessment-scroll flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5 space-y-6">
@@ -3380,9 +3401,9 @@ function AssessmentAttempt({ id }: { id: string }) {
                     )}
 
                     {/* Previous question */}
-                    {!compactLockdown && (
+                    {!compactLockdown && !isSequentialActive && (
                       <button type="button" onClick={handlePreviousQuestion}
-                        disabled={isSequentialActive || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
+                        disabled={isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0}
                         className="inline-flex items-center gap-1 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer sm:px-4"
                       >
                         <ChevronLeft className="size-4" /> <span>Previous</span>
@@ -3410,15 +3431,19 @@ function AssessmentAttempt({ id }: { id: string }) {
                               : "Review answers"}
                         </span>
                       </button>
-                    ) : !compactLockdown && (
+                    ) : (!compactLockdown || isSequentialActive) && (
                       <button
                         type="button"
                         onClick={handleSaveAndNext}
                         disabled={isNavigating}
-                        className="inline-flex items-center gap-1 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-sm shadow-primary/20 transition-all hover:bg-primary/90 disabled:opacity-60 disabled:cursor-wait cursor-pointer sm:px-5"
+                        className={`inline-flex items-center gap-1 bg-primary text-xs font-bold text-primary-foreground transition-all hover:bg-primary/90 disabled:cursor-wait disabled:opacity-60 cursor-pointer ${compactLockdown
+                          ? "ml-auto h-8 rounded-md px-3"
+                          : "rounded-xl px-4 py-2 shadow-sm shadow-primary/20 sm:px-5"}`}
                       >
-                        <span>{isNavigating ? "Loading…" : "Next question"}</span>
-                        <ChevronRight className="size-4" />
+                        <span>{isSequentialActive
+                          ? (isNavigating ? "Saving…" : "Save & Next")
+                          : (isNavigating ? "Loading…" : "Next question")}</span>
+                        <ChevronRight aria-hidden="true" className="size-4" />
                       </button>
                     )}
                   </nav>

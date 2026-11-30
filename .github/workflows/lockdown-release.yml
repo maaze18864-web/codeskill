@@ -8,6 +8,7 @@ on:
       - 'codeskill-lockdown-macos/**'
       - 'codeskill-lockdown-windows/**'
       - 'codeskill-lockdown-linux/**'
+      - 'scripts/verify-lockdown-release.mjs'
       - '.github/workflows/lockdown-release.yml'
       - '!**/*.md'
     tags:
@@ -17,6 +18,7 @@ on:
       - 'codeskill-lockdown-macos/**'
       - 'codeskill-lockdown-windows/**'
       - 'codeskill-lockdown-linux/**'
+      - 'scripts/verify-lockdown-release.mjs'
       - '.github/workflows/lockdown-release.yml'
       - '!**/*.md'
   workflow_dispatch:
@@ -240,11 +242,37 @@ jobs:
       (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-linux.result == 'success')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Download Built Platform Assets
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+      - name: Hydrate Unchanged Platform Assets from Published Release (if any)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG_NAME="${{ needs.detect-changes.outputs.tag_name }}"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            mkdir -p release-assets-existing
+            gh release download "$TAG_NAME" --dir release-assets-existing --clobber || true
+            for f in release-assets-existing/*; do
+              [ -f "$f" ] || continue
+              BASE=$(basename "$f")
+              if [ ! -f "release-assets/$BASE" ]; then
+                cp "$f" "release-assets/$BASE"
+              fi
+            done
+          fi
+      - name: Verify Candidate Release Assets (All 4 Packages)
+        run: |
+          node scripts/verify-lockdown-release.mjs \
+            --dir release-assets \
+            --version "${{ needs.detect-changes.outputs.version }}"
       - name: Publish Assets to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -280,4 +308,17 @@ jobs:
 
             echo "Uploading $BASENAME..."
             gh release upload "$TAG_NAME" "$f" --clobber
+          done
+
+          # Post-upload verification on the published GitHub Release
+          for required in \
+            "CodeSkill-LockDown-Setup.exe" \
+            "codeskill-lockdown.dmg" \
+            "codeskill-lockdown.deb" \
+            "codeskill-lockdown.AppImage"; do
+            SIZE=$(gh release view "$TAG_NAME" --json assets --jq ".assets[] | select(.name == \"$required\") | .size")
+            if [ -z "$SIZE" ] || [ "$SIZE" -lt 10000 ]; then
+              echo "::error::Published release $TAG_NAME is missing or has invalid size for $required (size=${SIZE:-0})"
+              exit 1
+            fi
           done

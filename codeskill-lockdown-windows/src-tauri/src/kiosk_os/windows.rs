@@ -1,29 +1,25 @@
-use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::StationsAndDesktops::{
-    CloseDesktop, CreateDesktopW, OpenInputDesktop, SetThreadDesktop, SwitchDesktop,
-    DESKTOP_CONTROL_FLAGS, DESKTOP_CREATEWINDOW, DESKTOP_ENUMERATE, DESKTOP_READOBJECTS,
-    DESKTOP_SWITCHDESKTOP, DESKTOP_WRITEOBJECTS, HDESK,
-};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, PostThreadMessageW, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN,
-    WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-use super::{log_diagnostic_entry, KIOSK_ACTIVE};
+use super::{is_exam_window_locked, is_kiosk_active, log_diagnostic_entry};
 
 const VK_TAB: u32 = 0x09;
 const VK_SHIFT: u32 = 0x10;
 const VK_CONTROL: u32 = 0x11;
 const VK_MENU: u32 = 0x12;
 const VK_ESCAPE: u32 = 0x1B;
+const VK_PRIOR: u32 = 0x21;
+const VK_NEXT: u32 = 0x22;
 const VK_SPACE: u32 = 0x20;
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;
@@ -31,7 +27,9 @@ const VK_SNAPSHOT: u32 = 0x2C;
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
 const VK_APPS: u32 = 0x5D;
-const VK_F1: u32 = 0x70;
+const VK_F4: u32 = 0x73;
+const VK_F10: u32 = 0x79;
+const VK_F11: u32 = 0x7A;
 const VK_F12: u32 = 0x7B;
 const VK_LSHIFT: u32 = 0xA0;
 const VK_RSHIFT: u32 = 0xA1;
@@ -40,26 +38,104 @@ const VK_RCONTROL: u32 = 0xA3;
 const VK_LMENU: u32 = 0xA4;
 const VK_RMENU: u32 = 0xA5;
 const LLKHF_ALTDOWN: u32 = 0x20;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-const SERVICE_PIPE_NAME: &str = r"\\.\pipe\CodeSkillLockDownService";
-static SHELL_LOCKED_ACTIVE: AtomicBool = AtomicBool::new(false);
-
 // Lock-free modifier state for WH_KEYBOARD_LL (zero I/O, zero mutexes, zero GetAsyncKeyState).
 static CTRL_DOWN: AtomicBool = AtomicBool::new(false);
 static ALT_DOWN: AtomicBool = AtomicBool::new(false);
 static SHIFT_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 
-static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
-static ISOLATED_DESKTOP: Mutex<Option<isize>> = Mutex::new(None);
-static PREV_DESKTOP: Mutex<Option<isize>> = Mutex::new(None);
-static EXPLORER_WATCHER_STOP: AtomicBool = AtomicBool::new(false);
-static CLIPBOARD_GUARD_STOP: AtomicBool = AtomicBool::new(false);
-static CLIPBOARD_GUARD_RUNNING: AtomicBool = AtomicBool::new(false);
+static KEYBOARD_HOOK: Mutex<Option<(u32, std::thread::JoinHandle<()>)>> = Mutex::new(None);
+type ClipboardGuard = (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>);
+static CLIPBOARD_GUARD: Mutex<Option<ClipboardGuard>> = Mutex::new(None);
 static EXPECTED_CLIPBOARD_SEQ: AtomicU32 = AtomicU32::new(0);
 static LOCAL_COPY_DEADLINE_MS: AtomicU64 = AtomicU64::new(0);
-static SERVICE_ENGAGED: AtomicBool = AtomicBool::new(false);
+
+// The subclass is registered and removed on the exam window's UI thread.
+type WindowSubclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usize) -> LRESULT;
+const EXAM_WINDOW_SUBCLASS: usize = 1;
+static WINDOW_GUARD_INSTALLED: AtomicBool = AtomicBool::new(false);
+static LAST_FOCUS_RESTORE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+#[link(name = "comctl32")]
+extern "system" {
+    fn SetWindowSubclass(
+        hwnd: HWND,
+        proc: WindowSubclass,
+        id: usize,
+        data: usize,
+    ) -> windows::Win32::Foundation::BOOL;
+    fn RemoveWindowSubclass(
+        hwnd: HWND,
+        proc: WindowSubclass,
+        id: usize,
+    ) -> windows::Win32::Foundation::BOOL;
+    fn DefSubclassProc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
+}
+
+fn blocks_window_command(message: u32, wparam: WPARAM) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SC_CLOSE, SC_KEYMENU, SC_MAXIMIZE, SC_MINIMIZE, SC_MOUSEMENU, SC_MOVE, SC_RESTORE, SC_SIZE,
+        WM_SYSCOMMAND,
+    };
+    message == WM_SYSCOMMAND
+        && matches!(
+            (wparam.0 & 0xfff0) as u32,
+            SC_CLOSE
+                | SC_KEYMENU
+                | SC_MAXIMIZE
+                | SC_MINIMIZE
+                | SC_MOUSEMENU
+                | SC_MOVE
+                | SC_RESTORE
+                | SC_SIZE
+        )
+}
+
+unsafe extern "system" fn exam_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    _data: usize,
+) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY;
+    if message == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, exam_window_proc, id);
+        WINDOW_GUARD_INSTALLED.store(false, Ordering::Release);
+    } else if is_exam_window_locked() && blocks_window_command(message, wparam) {
+        // Leave the preparation window dismissible before the attempt begins.
+        use windows::Win32::UI::WindowsAndMessaging::SC_CLOSE;
+        if is_kiosk_active() || (wparam.0 & 0xfff0) as u32 != SC_CLOSE {
+            return LRESULT(0);
+        }
+    }
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
+
+pub(crate) fn install_window_guard(hwnd: isize) {
+    let installed = unsafe {
+        SetWindowSubclass(HWND(hwnd as _), exam_window_proc, EXAM_WINDOW_SUBCLASS, 0).as_bool()
+    };
+    WINDOW_GUARD_INSTALLED.store(installed, Ordering::Release);
+}
+
+pub(crate) fn window_guard_installed() -> bool {
+    WINDOW_GUARD_INSTALLED.load(Ordering::Acquire)
+}
+
+pub(crate) fn allow_focus_restore() -> bool {
+    let Ok(mut previous) = LAST_FOCUS_RESTORE.lock() else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    if previous.is_some_and(|time| now.duration_since(time) < std::time::Duration::from_millis(750))
+    {
+        return false;
+    }
+    *previous = Some(now);
+    true
+}
 
 fn now_epoch_ms() -> u64 {
     std::time::SystemTime::now()
@@ -83,51 +159,27 @@ pub(crate) fn should_block_key_event(
     is_shift: bool,
     is_win: bool,
 ) -> bool {
-    // 1. Block Escape, Windows keys, Apps/context-menu key, and PrintScreen
-    if vk == VK_ESCAPE
-        || vk == VK_LWIN
-        || vk == VK_RWIN
-        || vk == VK_APPS
-        || vk == VK_SNAPSHOT
-        || is_win
+    if matches!(
+        vk,
+        VK_LWIN | VK_RWIN | VK_APPS | VK_SNAPSHOT | VK_F11 | VK_F12
+    ) || is_win
     {
         return true;
     }
-
-    // 2. Block Function keys (F1..F12, including Alt+F4, Shift+F10, F11, F12)
-    if (VK_F1..=VK_F12).contains(&vk) {
-        return true;
-    }
-
-    // 3. Block Alt combinations (Alt+Tab, Alt+Esc, Alt+Space, Alt+Left/Right)
-    if is_alt
-        && (vk == VK_TAB
-            || vk == VK_ESCAPE
-            || vk == VK_SPACE
-            || vk == VK_LEFT
-            || vk == VK_RIGHT)
-    {
-        return true;
-    }
-
-    // 4. Block Ctrl browser/system shortcuts.
-    // Ctrl+C / Ctrl+V / Ctrl+X (without Shift) are passed to WebView2 so
-    // SafeExamBrowser.tsx can allow them inside the code editor and block them outside.
-    if is_ctrl {
-        if vk == VK_ESCAPE || vk == VK_TAB {
-            return true;
-        }
-        if is_shift && matches!(vk, 0x43 | 0x49 | 0x4A | 0x4B | 0x4E | 0x54) {
-            // Ctrl+Shift+C/I/J/K/N/T (DevTools, private window, reopen tab)
-            return true;
-        }
-        if matches!(
+    if (is_alt
+        && matches!(
             vk,
-            0x47 | 0x48 | 0x4A | 0x4C | 0x4E | 0x4F | 0x50 | 0x52 | 0x53 | 0x54 | 0x55 | 0x57
-        ) {
-            // Ctrl+G/H/J/L/N/O/P/R/S/T/U/W
-            return true;
-        }
+            VK_TAB | VK_ESCAPE | VK_SPACE | VK_F4 | VK_LEFT | VK_RIGHT
+        ))
+        || (is_shift && vk == VK_F10)
+    {
+        return true;
+    }
+    // Bare Escape stays available to dismiss editor widgets. Native fullscreen
+    // is controlled by the window guard and cannot be toggled by Escape.
+    if is_ctrl && !is_alt {
+        return matches!(vk, VK_ESCAPE | VK_TAB | VK_PRIOR | VK_NEXT | VK_F4 | 0x31..=0x39 | 0x61..=0x69 | 0x4C | 0x4E | 0x4F | 0x50 | 0x52 | 0x54 | 0x55 | 0x57)
+            || (is_shift && matches!(vk, 0x43 | 0x49 | 0x4A));
     }
 
     false
@@ -138,7 +190,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
     w_param: WPARAM,
     l_param: LPARAM,
 ) -> LRESULT {
-    if !KIOSK_ACTIVE.load(Ordering::Relaxed) {
+    if !is_exam_window_locked() {
         return CallNextHookEx(None, n_code, w_param, l_param);
     }
 
@@ -172,7 +224,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
             let is_shift = SHIFT_DOWN.load(Ordering::Relaxed);
             let is_win = WIN_DOWN.load(Ordering::Relaxed);
 
-            if should_block_key_event(vk, is_ctrl, is_alt, is_shift, is_win) {
+            if should_block_exam_shortcut(vk, is_ctrl, is_alt, is_shift, is_win, is_kiosk_active())
+            {
                 // Block both KEYDOWN and KEYUP to prevent Start menu / OS shell triggers on release.
                 return LRESULT(1);
             }
@@ -181,58 +234,112 @@ unsafe extern "system" fn low_level_keyboard_proc(
     CallNextHookEx(None, n_code, w_param, l_param)
 }
 
+fn should_block_exam_shortcut(
+    vk: u32,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    win: bool,
+    active: bool,
+) -> bool {
+    if !active && alt && vk == VK_F4 && !win {
+        return false;
+    }
+    should_block_key_event(vk, ctrl, alt, shift, win)
+}
+
+pub(crate) fn block_webview_accelerator(vk: u32) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+
+    if !is_exam_window_locked() {
+        return false;
+    }
+
+    // WebView2 delivers this callback on the window thread, where queued
+    // modifier state can be queried independently of the desktop hook.
+    let down = |key: u32| unsafe { GetKeyState(key as i32) < 0 };
+    should_block_exam_shortcut(
+        vk,
+        down(VK_CONTROL),
+        down(VK_MENU),
+        down(VK_SHIFT),
+        down(VK_LWIN) || down(VK_RWIN),
+        is_kiosk_active(),
+    )
+}
+
 pub fn install_keyboard_hook() -> Result<(), String> {
-    remove_keyboard_hook();
+    let mut worker = KEYBOARD_HOOK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if worker
+        .as_ref()
+        .is_some_and(|(_, thread)| !thread.is_finished())
+    {
+        return Ok(());
+    }
+    if let Some((_, thread)) = worker.take() {
+        let _ = thread.join();
+    }
     reset_modifier_state();
-    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
-    std::thread::spawn(move || unsafe {
-        let tid = GetCurrentThreadId();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || unsafe {
+        let mut msg = MSG::default();
+        let _ = PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_NOREMOVE);
         let hook = match SetWindowsHookExW(
             WH_KEYBOARD_LL,
             Some(low_level_keyboard_proc),
             HINSTANCE::default(),
             0,
         ) {
-            Ok(h) => h,
-            Err(e) => {
-                let _ = tx.send(Err(format!("Failed to set WH_KEYBOARD_LL hook: {e}")));
+            Ok(hook) => hook,
+            Err(error) => {
+                let _ = tx.send(Err(format!(
+                    "Could not install the assessment keyboard hook: {error}"
+                )));
                 return;
             }
         };
-
-        HOOK_THREAD_ID.store(tid, Ordering::SeqCst);
-        let _ = tx.send(Ok(()));
-
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        if tx.send(Ok(GetCurrentThreadId())).is_ok() {
+            prevent_display_sleep();
+            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            allow_display_sleep();
         }
-
         let _ = UnhookWindowsHookEx(hook);
-        HOOK_THREAD_ID.store(0, Ordering::SeqCst);
     });
-
-    rx.recv()
-        .map_err(|_| "Keyboard hook thread exited unexpectedly".to_string())??;
-    prevent_display_sleep();
-    set_registry_policies(true);
-    let _ = try_service_engage_lockdown();
-    Ok(())
+    match rx.recv() {
+        Ok(Ok(id)) => {
+            *worker = Some((id, thread));
+            Ok(())
+        }
+        Ok(Err(error)) => {
+            let _ = thread.join();
+            Err(error)
+        }
+        Err(_) => {
+            let _ = thread.join();
+            Err("Keyboard hook thread exited unexpectedly".to_string())
+        }
+    }
 }
 
 pub fn remove_keyboard_hook() {
-    allow_display_sleep();
     stop_clipboard_guard();
-    set_registry_policies(false);
-    try_service_release_lockdown();
-    reset_modifier_state();
-    let tid = HOOK_THREAD_ID.swap(0, Ordering::SeqCst);
-    if tid != 0 {
-        unsafe {
-            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+    let mut worker = KEYBOARD_HOOK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((id, thread)) = worker.take() {
+        let posted = unsafe { PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        if posted.is_ok() || thread.is_finished() {
+            let _ = thread.join();
+        } else {
+            *worker = Some((id, thread));
         }
     }
+    reset_modifier_state();
 }
 
 pub fn prevent_display_sleep() {
@@ -277,14 +384,19 @@ pub fn start_clipboard_guard(app: tauri::AppHandle) {
     use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 
     clear_clipboard();
-    CLIPBOARD_GUARD_STOP.store(false, Ordering::SeqCst);
-    if CLIPBOARD_GUARD_RUNNING.swap(true, Ordering::SeqCst) {
+    let mut guard = CLIPBOARD_GUARD
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if guard.is_some() {
         return;
     }
-
-    std::thread::spawn(move || {
+    let (stop, stopped) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
         let mut last_violation_ms: u64 = 0;
-        while !CLIPBOARD_GUARD_STOP.load(Ordering::SeqCst) {
+        while matches!(
+            stopped.recv_timeout(std::time::Duration::from_millis(300)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
             let seq = unsafe { GetClipboardSequenceNumber() };
             let expected = EXPECTED_CLIPBOARD_SEQ.load(Ordering::SeqCst);
             if seq != expected {
@@ -310,14 +422,19 @@ pub fn start_clipboard_guard(app: tauri::AppHandle) {
                     }
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(300));
         }
-        CLIPBOARD_GUARD_RUNNING.store(false, Ordering::SeqCst);
     });
+    *guard = Some((stop, thread));
 }
 
 pub fn stop_clipboard_guard() {
-    CLIPBOARD_GUARD_STOP.store(true, Ordering::SeqCst);
+    let mut guard = CLIPBOARD_GUARD
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((stop, thread)) = guard.take() {
+        let _ = stop.send(());
+        let _ = thread.join();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -410,8 +527,8 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 unsafe fn read_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
-        REG_DWORD, REG_VALUE_TYPE,
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD,
+        REG_VALUE_TYPE,
     };
 
     let subkey_w = to_wide_null(subkey);
@@ -590,237 +707,49 @@ pub fn recover_dirty_registry_policies() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Isolated Desktop (CreateDesktopW + SetThreadDesktop)
-// ---------------------------------------------------------------------------
-
-pub fn is_isolated_desktop_active() -> bool {
-    ISOLATED_DESKTOP
-        .lock()
-        .map(|g| g.is_some())
-        .unwrap_or(false)
-}
-
-pub fn bind_thread_to_isolated_desktop() -> Result<(), String> {
-    let desk_opt = ISOLATED_DESKTOP
-        .lock()
-        .map_err(|_| "Failed to lock ISOLATED_DESKTOP".to_string())?;
-    if let Some(desk_val) = *desk_opt {
-        let desk = HDESK(desk_val as *mut core::ffi::c_void);
-        unsafe {
-            SetThreadDesktop(desk)
-                .map_err(|e| format!("SetThreadDesktop failed on isolated desktop: {e}"))?;
-        }
-    }
-    Ok(())
-}
-
-pub fn enable_isolated_desktop() -> Result<(), String> {
-    unsafe {
-        let prev_desk = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP);
-        if let Ok(d) = prev_desk {
-            if let Ok(mut lock) = PREV_DESKTOP.lock() {
-                *lock = Some(d.0 as isize);
-            }
-        }
-
-        let desktop_name = windows::core::w!("CodeSkillLockdownDesktop");
-        let access = DESKTOP_READOBJECTS.0
-            | DESKTOP_CREATEWINDOW.0
-            | DESKTOP_SWITCHDESKTOP.0
-            | DESKTOP_WRITEOBJECTS.0
-            | DESKTOP_ENUMERATE.0;
-        let new_desk = CreateDesktopW(
-            desktop_name,
-            None,
-            None,
-            DESKTOP_CONTROL_FLAGS(0),
-            access,
-            None,
-        )
-        .map_err(|e| format!("CreateDesktopW failed: {e}"))?;
-
-        if let Err(e) = SetThreadDesktop(new_desk) {
-            let _ = CloseDesktop(new_desk);
-            if let Ok(mut lock) = PREV_DESKTOP.lock() {
-                if let Some(prev_val) = lock.take() {
-                    let prev = HDESK(prev_val as *mut core::ffi::c_void);
-                    let _ = CloseDesktop(prev);
-                }
-            }
-            return Err(format!(
-                "SetThreadDesktop failed (thread already owns windows on default desktop): {e}"
-            ));
-        }
-
-        if let Err(e) = SwitchDesktop(new_desk) {
-            if let Ok(mut lock) = PREV_DESKTOP.lock() {
-                if let Some(prev_val) = lock.take() {
-                    let prev = HDESK(prev_val as *mut core::ffi::c_void);
-                    let _ = SetThreadDesktop(prev);
-                    let _ = CloseDesktop(prev);
-                }
-            }
-            let _ = CloseDesktop(new_desk);
-            return Err(format!("SwitchDesktop failed: {e}"));
-        }
-        if let Ok(mut lock) = ISOLATED_DESKTOP.lock() {
-            *lock = Some(new_desk.0 as isize);
-        }
-        Ok(())
-    }
-}
-
-pub fn disable_isolated_desktop() {
-    unsafe {
-        if let Ok(mut lock) = PREV_DESKTOP.lock() {
-            if let Some(prev_val) = lock.take() {
-                let prev = HDESK(prev_val as *mut core::ffi::c_void);
-                let _ = SetThreadDesktop(prev);
-                let _ = SwitchDesktop(prev);
-                let _ = CloseDesktop(prev);
-            }
-        }
-        if let Ok(mut lock) = ISOLATED_DESKTOP.lock() {
-            if let Some(desk_val) = lock.take() {
-                let desk = HDESK(desk_val as *mut core::ffi::c_void);
-                let _ = CloseDesktop(desk);
-            }
-        }
-    }
-}
-
-pub fn enable_shell_locked_mode() -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-
-    SHELL_LOCKED_ACTIVE.store(true, Ordering::SeqCst);
-    let _ = std::process::Command::new("taskkill")
-        .args(["/F", "/IM", "explorer.exe"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-
-    EXPLORER_WATCHER_STOP.store(false, Ordering::SeqCst);
-    std::thread::spawn(|| {
-        while !EXPLORER_WATCHER_STOP.load(Ordering::SeqCst) {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            let mut sys = sysinfo::System::new();
-            sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
-            for (_pid, proc) in sys.processes() {
-                if proc.name().to_string_lossy().to_lowercase() == "explorer.exe" {
-                    let _ = std::process::Command::new("taskkill")
-                        .args(["/F", "/IM", "explorer.exe"])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .output();
-                }
-            }
-        }
-    });
-    Ok(())
-}
-
-pub fn disable_shell_locked_mode() {
-    use std::os::windows::process::CommandExt;
-
-    EXPLORER_WATCHER_STOP.store(true, Ordering::SeqCst);
-    if !SHELL_LOCKED_ACTIVE.swap(false, Ordering::SeqCst) {
-        return;
-    }
-
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
-    let explorer_running = sys
-        .processes()
-        .values()
-        .any(|proc| proc.name().to_string_lossy().eq_ignore_ascii_case("explorer.exe"));
-    if !explorer_running {
-        let _ = std::process::Command::new("explorer.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Privileged Helper Service IPC Client (Graceful Fallback to HKCU + CreateDesktopW)
-// ---------------------------------------------------------------------------
-
-fn send_service_command(payload: &serde_json::Value) -> Result<(), String> {
-    let mut pipe = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(SERVICE_PIPE_NAME)
-        .map_err(|e| format!("Service pipe unavailable: {e}"))?;
-
-    let mut line = serde_json::to_string(payload).map_err(|e| e.to_string())?;
-    line.push('\n');
-    pipe.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
-    pipe.flush().map_err(|e| e.to_string())?;
-
-    let mut buf = [0u8; 1024];
-    let n = pipe.read(&mut buf).map_err(|e| e.to_string())?;
-    let resp_str = std::str::from_utf8(&buf[..n]).unwrap_or("");
-    let resp: serde_json::Value =
-        serde_json::from_str(resp_str.trim()).map_err(|e| e.to_string())?;
-    if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-        Ok(())
-    } else {
-        Err(resp
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Unknown service error")
-            .to_string())
-    }
-}
-
-pub fn try_service_engage_lockdown() -> bool {
-    let pid = std::process::id();
-    let payload = serde_json::json!({
-        "cmd": "engage_lockdown",
-        "client_pid": pid,
-    });
-    match send_service_command(&payload) {
-        Ok(()) => {
-            SERVICE_ENGAGED.store(true, Ordering::SeqCst);
-            log_diagnostic_entry(
-                "INFO",
-                "KIOSK",
-                "CodeSkillLockDownService engaged HKLM/wuauserv/watchdog policies.",
-            );
-            true
-        }
-        Err(_) => {
-            SERVICE_ENGAGED.store(false, Ordering::SeqCst);
-            false
-        }
-    }
-}
-
-pub fn try_service_release_lockdown() {
-    if !SERVICE_ENGAGED.swap(false, Ordering::SeqCst) {
-        return;
-    }
-    let pid = std::process::id();
-    let payload = serde_json::json!({
-        "cmd": "release_lockdown",
-        "client_pid": pid,
-    });
-    let _ = send_service_command(&payload);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_should_block_key_event_blocks_system_and_browser_shortcuts() {
-        assert!(should_block_key_event(VK_LWIN, false, false, false, false));
-        assert!(should_block_key_event(VK_RWIN, false, false, false, false));
-        assert!(should_block_key_event(VK_ESCAPE, false, false, false, false));
-        assert!(should_block_key_event(VK_SNAPSHOT, false, false, false, false));
-        assert!(should_block_key_event(VK_F1, false, false, false, false));
-        assert!(should_block_key_event(VK_F12, false, false, false, false));
-        assert!(should_block_key_event(VK_TAB, false, true, false, false));
-        assert!(should_block_key_event(0x49, true, false, true, false)); // Ctrl+Shift+I
-        assert!(should_block_key_event(0x57, true, false, false, false)); // Ctrl+W
+        let shortcuts = [
+            (VK_TAB, false, true, false, false),
+            (VK_TAB, false, true, true, false),
+            (VK_LWIN, false, false, false, false),
+            (VK_RWIN, false, false, false, false),
+            (VK_ESCAPE, true, false, false, false),
+            (VK_TAB, false, false, false, true),
+            (0x44, false, false, false, true),
+            (0x4D, false, false, false, true),
+            (0x4D, false, false, true, true),
+            (0x45, false, false, false, true),
+            (0x52, false, false, false, true),
+            (0x4C, false, false, false, true),
+            (0x49, false, false, false, true),
+            (0x41, false, false, false, true),
+            (0x53, false, false, false, true),
+            (0x58, false, false, false, true),
+            (0x44, true, false, false, true),
+            (VK_LEFT, true, false, false, true),
+            (VK_RIGHT, true, false, false, true),
+            (VK_TAB, true, false, false, false),
+            (VK_TAB, true, false, true, false),
+            (0x54, true, false, false, false),
+            (0x4E, true, false, false, false),
+            (0x57, true, false, false, false),
+            (VK_F4, false, true, false, false),
+            (VK_SPACE, false, true, false, false),
+            (VK_F11, false, false, false, false),
+            (VK_F12, false, false, false, false),
+            (0x49, true, false, true, false),
+        ];
+        for (key, ctrl, alt, shift, win) in shortcuts {
+            assert!(
+                should_block_key_event(key, ctrl, alt, shift, win),
+                "{key:#x}, ctrl={ctrl}, alt={alt}, shift={shift}, win={win}"
+            );
+        }
     }
 
     #[test]
@@ -828,7 +757,53 @@ mod tests {
         assert!(!should_block_key_event(0x43, true, false, false, false)); // Ctrl+C
         assert!(!should_block_key_event(0x56, true, false, false, false)); // Ctrl+V
         assert!(!should_block_key_event(0x58, true, false, false, false)); // Ctrl+X
+        assert!(!should_block_key_event(
+            VK_ESCAPE, false, false, false, false
+        ));
         assert!(!should_block_key_event(0x41, false, false, false, false)); // 'A'
+    }
+
+    #[test]
+    fn launch_blocks_tab_switching_before_and_during_the_attempt() {
+        for active in [false, true] {
+            for key in [VK_TAB, VK_PRIOR, VK_NEXT, VK_F4, 0x31, 0x39, 0x61, 0x69] {
+                assert!(should_block_exam_shortcut(
+                    key, true, false, false, false, active
+                ));
+            }
+            assert!(should_block_exam_shortcut(
+                VK_TAB, false, true, true, false, active
+            ));
+            assert_eq!(
+                should_block_exam_shortcut(VK_F4, false, true, false, false, active),
+                active
+            );
+            assert!(!should_block_exam_shortcut(
+                VK_TAB, false, false, false, false, active
+            ));
+        }
+    }
+
+    #[test]
+    fn blocks_native_window_state_changes_only_on_system_commands() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, WM_KEYDOWN,
+            WM_SYSCOMMAND,
+        };
+        for command in [
+            SC_CLOSE,
+            SC_MAXIMIZE,
+            SC_MINIMIZE,
+            SC_MOVE,
+            SC_RESTORE,
+            SC_SIZE,
+        ] {
+            assert!(blocks_window_command(
+                WM_SYSCOMMAND,
+                WPARAM(command as usize | 2)
+            ));
+            assert!(!blocks_window_command(WM_KEYDOWN, WPARAM(command as usize)));
+        }
     }
 
     #[test]

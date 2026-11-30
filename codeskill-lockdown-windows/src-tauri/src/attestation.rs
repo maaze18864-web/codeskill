@@ -246,6 +246,10 @@ pub fn set_locked_assessment(
     state: tauri::State<'_, AttestationState>,
 ) -> Result<(), String> {
     if let Ok(mut lock) = state.locked_assessment_id.lock() {
+        #[cfg(target_os = "windows")]
+        if crate::kiosk_os::is_kiosk_active() && lock.as_deref() != Some(assessment_id.as_str()) {
+            return Err("The active assessment cannot be changed while kiosk mode is engaged.".to_string());
+        }
         *lock = Some(assessment_id.clone());
     }
     if let Some(urls) = allowed_urls {

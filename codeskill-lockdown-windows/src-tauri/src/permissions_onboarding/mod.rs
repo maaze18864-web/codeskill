@@ -2,39 +2,35 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 use crate::security::log_diagnostic_entry;
 
-/// Runtime state shared across the permissions-onboarding flow.
-/// `require_camera` and `require_microphone` are written by the deep-link
-/// handler (from URL query params) and read by `inspect_live_permissions` so
-/// that the checklist only shows permissions the assessment actually needs.
 #[derive(Default)]
 pub struct StartupPermissionsState {
     pub pending_launch_url: Mutex<Option<String>>,
-    /// Whether the current assessment requires camera access (default: true – safe).
-    pub require_camera: AtomicBool,
-    /// Whether the current assessment requires microphone access (default: false).
-    pub require_microphone: AtomicBool,
+    #[cfg(target_os = "windows")]
+    pub(crate) launch_generation: std::sync::atomic::AtomicU64,
+    #[cfg(target_os = "windows")]
+    pub(crate) assessment_policy: Mutex<Option<(String, crate::assessment_policy::PolicyResult)>>,
 }
 
 impl StartupPermissionsState {
     pub fn new() -> Self {
-        Self {
-            pending_launch_url: Mutex::new(None),
-            require_camera: AtomicBool::new(true),
-            require_microphone: AtomicBool::new(false),
-        }
+        Self::default()
     }
+}
 
-    /// Called by the deep-link handler after parsing `useCamera` / `useMic` query params.
-    pub fn set_media_requirements(&self, camera: bool, mic: bool) {
-        self.require_camera.store(camera, Ordering::Relaxed);
-        self.require_microphone.store(mic, Ordering::Relaxed);
-    }
+#[cfg(target_os = "windows")]
+pub(crate) fn assessment_policy(app: &AppHandle) -> Option<crate::assessment_policy::PolicyResult> {
+    let state = app.state::<StartupPermissionsState>();
+    let attestation = app.state::<crate::attestation::AttestationState>();
+    let locked_id = attestation.locked_assessment_id.lock().ok()?.clone()?;
+    let policy = state.assessment_policy.lock().ok()?;
+    policy.as_ref()
+        .filter(|(id, _)| *id == locked_id)
+        .map(|(_, policy)| *policy)
 }
 
 pub fn current_platform() -> &'static str {
@@ -268,15 +264,12 @@ use linux as os_impl;
 /// permissions (Accessibility, Screen Recording, Isolated Desktop, etc.) are
 /// always checked independently of whether a camera or microphone is present.
 pub fn inspect_live_permissions(app: &AppHandle) -> Vec<PermissionChecklistItem> {
-    let startup_state = app.try_state::<StartupPermissionsState>();
-    let require_camera = startup_state
-        .as_ref()
-        .map(|s| s.require_camera.load(Ordering::Relaxed))
-        .unwrap_or(true);
-    let require_microphone = startup_state
-        .as_ref()
-        .map(|s| s.require_microphone.load(Ordering::Relaxed))
-        .unwrap_or(false);
+    #[cfg(target_os = "windows")]
+    let (require_camera, require_microphone) = assessment_policy(app)
+        .and_then(Result::ok)
+        .map_or((false, false), |policy| (policy.camera, policy.microphone));
+    #[cfg(not(target_os = "windows"))]
+    let (require_camera, require_microphone) = (true, false);
 
     log_diagnostic_entry(
         "INFO",
@@ -307,15 +300,15 @@ pub fn request_permission_by_id(app: &AppHandle, permission_id: &str) -> Permiss
     os_impl::request_permission_by_id(app, permission_id)
 }
 
+#[cfg(target_os = "windows")]
 pub fn is_onboarding_needed(app: &AppHandle) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        let items = inspect_live_permissions(app);
-        if items.iter().filter(|i| i.required).all(|i| i.status == "granted") {
-            return false;
-        }
-    }
+    inspect_live_permissions(app)
+        .iter()
+        .any(|item| item.required && item.status != "granted")
+}
 
+#[cfg(not(target_os = "windows"))]
+pub fn is_onboarding_needed(app: &AppHandle) -> bool {
     let persisted = load_persisted_permissions_state(app);
     match persisted {
         Some(state) if state.onboarding_completed => {
@@ -434,6 +427,14 @@ pub fn request_os_permission(
     permission_id: String,
 ) -> Result<PermissionChecklistItem, String> {
     eprintln!("[CodeSkill LockDown IPC] request_os_permission invoked for: {}", permission_id);
+    #[cfg(target_os = "windows")]
+    if matches!(permission_id.as_str(), "camera" | "microphone")
+        && !assessment_policy(&app).and_then(Result::ok).is_some_and(|policy| {
+            if permission_id == "camera" { policy.camera } else { policy.microphone }
+        })
+    {
+        return Err("This permission is not required by the current assessment.".to_string());
+    }
     let item = request_permission_by_id(&app, &permission_id);
     Ok(item)
 }
@@ -444,6 +445,10 @@ pub fn complete_permission_onboarding(
 ) -> Result<CompleteOnboardingResult, String> {
     eprintln!("[CodeSkill LockDown IPC] complete_permission_onboarding invoked");
     let items = inspect_live_permissions(&app);
+    #[cfg(target_os = "windows")]
+    if items.iter().any(|item| item.required && item.status != "granted") {
+        return Err("Complete the required Windows permission checks before continuing.".to_string());
+    }
     let mut map = HashMap::new();
     for item in &items {
         map.insert(item.id.clone(), item.status.clone());
@@ -531,8 +536,13 @@ pub fn complete_permission_onboarding(
         if let Some(window) = app.get_webview_window("exam-kiosk") {
             let _ = window.set_focus();
             let _ = window.unminimize();
-            if let Ok(target_url_obj) = url::Url::parse(url_str) {
-                let _ = window.navigate(target_url_obj);
+            let launch = url::Url::parse(url_str)
+                .map_err(|_| "The pending CodeSkill assessment address is invalid.".to_string())
+                .and_then(|url| crate::navigate_lockdown_launch(&window, url));
+            if let Err(error) = launch {
+                let state = app.state::<StartupPermissionsState>();
+                *state.pending_launch_url.lock().unwrap() = target_url.clone();
+                return Err(error);
             }
         }
     }

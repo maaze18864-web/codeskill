@@ -382,6 +382,7 @@ pub fn check_instruction_timing_anomaly() -> bool {
     p50 > 0 && p99 > 250_000 && p99 > (p50 * 20)
 }
 
+#[cfg(not(target_os = "windows"))]
 pub fn check_virtual_machine_detailed() -> (bool, Vec<String>) {
     let mut indicators = Vec::new();
 
@@ -429,78 +430,7 @@ pub fn check_virtual_machine_detailed() -> (bool, Vec<String>) {
                 sig_bytes.extend_from_slice(&hv_sig.edx.to_le_bytes());
                 let vendor = String::from_utf8_lossy(&sig_bytes).trim().to_string();
 
-                let is_bare_metal_microsoft_hv = {
-                    #[cfg(target_os = "windows")]
-                    {
-                        if vendor == "Microsoft Hv" {
-                            // Hyper-V root partition (host with Hyper-V/WSL2/VBS) has
-                            // CreatePartitions (bit 0) or CpuManagement (bit 12) in leaf 0x40000003 EBX.
-                            let is_root_partition = if hv_sig.eax >= 0x40000003 {
-                                let hv_features = __cpuid(0x40000003);
-                                (hv_features.ebx & (1 << 0)) != 0 || (hv_features.ebx & (1 << 12)) != 0
-                            } else {
-                                false
-                            };
-
-                            if is_root_partition {
-                                true
-                            } else {
-                                // Windows 11 VBS / Core Isolation (Memory Integrity) also sets
-                                // vendor='Microsoft Hv' on bare metal without CreatePartitions.
-                                // Distinguish from a Hyper-V guest VM by checking for Hyper-V Guest
-                                // Parameters and BIOS VM strings.
-                                let has_guest_params = std::process::Command::new("reg")
-                                    .args([
-                                        "query",
-                                        "HKLM\\SOFTWARE\\Microsoft\\Virtual Machine\\Guest\\Parameters",
-                                    ])
-                                    .output()
-                                    .map(|o| o.status.success())
-                                    .unwrap_or(false);
-
-                                let has_vm_bios = ["SystemManufacturer", "SystemProductName", "BIOSVendor"]
-                                    .iter()
-                                    .any(|val_name| {
-                                        std::process::Command::new("reg")
-                                            .args([
-                                                "query",
-                                                "HKLM\\HARDWARE\\Description\\System\\BIOS",
-                                                "/v",
-                                                val_name,
-                                            ])
-                                            .output()
-                                            .map(|o| {
-                                                let text = String::from_utf8_lossy(&o.stdout).to_lowercase();
-                                                [
-                                                    "virtualbox",
-                                                    "vmware",
-                                                    "qemu",
-                                                    "kvm",
-                                                    "virtual machine",
-                                                    "hyper-v",
-                                                    "parallels",
-                                                ]
-                                                .iter()
-                                                .any(|kw| text.contains(kw))
-                                            })
-                                            .unwrap_or(false)
-                                    });
-
-                                !has_guest_params && !has_vm_bios
-                            }
-                        } else {
-                            false
-                        }
-                    }
-                    #[cfg(not(target_os = "windows"))]
-                    {
-                        false
-                    }
-                };
-
-                if !is_bare_metal_microsoft_hv {
-                    indicators.push(format!("CPUID hypervisor bit set (vendor='{}')", vendor));
-                }
+                indicators.push(format!("CPUID hypervisor bit set (vendor='{}')", vendor));
             }
         }
     }
@@ -575,6 +505,12 @@ pub fn check_virtual_machine_detailed() -> (bool, Vec<String>) {
 pub fn check_virtual_machine() -> bool {
     check_virtual_machine_detailed().0
 }
+
+#[cfg(target_os = "windows")]
+pub use windows_environment::check_virtual_machine_detailed;
+
+#[cfg(target_os = "windows")]
+mod windows_environment;
 
 pub fn is_forbidden_process(name: &str, exe_path: Option<&str>) -> Option<&'static str> {
     let lower_name = name.to_lowercase();
@@ -764,16 +700,18 @@ pub fn check_forbidden_processes() -> Vec<String> {
 pub fn check_stealth_overlay_windows() -> Vec<String> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate};
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-        GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TOPMOST,
+        EnumWindows, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TOPMOST,
     };
 
     let mut candidate_pids: Vec<u32> = Vec::new();
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let pids_ptr = lparam.0 as *mut Vec<u32>;
-        if !IsWindowVisible(hwnd).as_bool() {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
             return BOOL(1);
         }
 
@@ -787,11 +725,24 @@ pub fn check_stealth_overlay_windows() -> Vec<String> {
             let is_layered = (ex_style & WS_EX_LAYERED.0) != 0;
 
             if is_topmost && is_layered {
+                let mut cloaked = 0u32;
+                if DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_CLOAKED,
+                    (&mut cloaked as *mut u32).cast(),
+                    std::mem::size_of_val(&cloaked) as u32,
+                )
+                .is_ok() && cloaked != 0
+                {
+                    return BOOL(1);
+                }
                 let mut rect = RECT::default();
                 if GetWindowRect(hwnd, &mut rect).is_ok() {
                     let width = rect.right - rect.left;
                     let height = rect.bottom - rect.top;
-                    if width >= 10 && height >= 10 {
+                    if width >= 10 && height >= 10
+                        && !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid()
+                    {
                         (*pids_ptr).push(pid);
                     }
                 }
@@ -1130,7 +1081,13 @@ pub fn check_macos_accessibility_permission(prompt_if_missing: bool) -> bool {
 }
 
 #[tauri::command]
-pub fn run_preflight_checks(window: tauri::Window) -> PreflightResult {
+pub async fn run_preflight_checks(window: tauri::Window) -> Result<PreflightResult, String> {
+    tauri::async_runtime::spawn_blocking(move || perform_preflight_checks(window))
+        .await
+        .map_err(|error| format!("Could not complete Windows security checks: {error}"))
+}
+
+fn perform_preflight_checks(window: tauri::Window) -> PreflightResult {
     let mut violations = Vec::new();
 
     // 1. Monitor count
@@ -1182,7 +1139,7 @@ pub fn run_preflight_checks(window: tauri::Window) -> PreflightResult {
         log_diagnostic_entry("WARN", "MITM_PROXY_DETECTED", &format!("Proxy detected: {}", proxy_indicators.join("; ")));
     }
 
-    // 2. VM / Hypervisor detection (CPUID + DMI + RDTSC timing anomaly)
+    // 2. VM detection using platform-specific host and guest signals
     let (is_vm, vm_indicators) = check_virtual_machine_detailed();
     if is_vm {
         violations.push(format!(
@@ -1191,8 +1148,20 @@ pub fn run_preflight_checks(window: tauri::Window) -> PreflightResult {
         ));
     }
 
+    #[cfg(target_os = "windows")]
+    let (check_processes, check_overlays) = match crate::permissions_onboarding::assessment_policy(window.app_handle()) {
+        Some(Ok(policy)) => (policy.check_background_apps(), policy.proctored),
+        Some(Err(message)) => {
+            violations.push(message.to_string());
+            (false, false)
+        }
+        None => (true, true),
+    };
+    #[cfg(not(target_os = "windows"))]
+    let (check_processes, check_overlays) = (true, true);
+
     // 3. Forbidden background processes
-    let forbidden_processes = check_forbidden_processes();
+    let forbidden_processes = if check_processes { check_forbidden_processes() } else { Vec::new() };
     if !forbidden_processes.is_empty() {
         violations.push(format!(
             "Unauthorized background applications running: {}. Please terminate them before launching the exam.",
@@ -1201,7 +1170,7 @@ pub fn run_preflight_checks(window: tauri::Window) -> PreflightResult {
     }
 
     // 4. Stealth overlay windows
-    let overlay_windows = check_stealth_overlay_windows();
+    let overlay_windows = if check_overlays { check_stealth_overlay_windows() } else { Vec::new() };
     if !overlay_windows.is_empty() {
         violations.push(format!(
             "Stealth overlay windows detected: {}. Please close all screen recording, sharing, or floating assistant tools.",
@@ -1232,7 +1201,8 @@ pub fn run_preflight_checks(window: tauri::Window) -> PreflightResult {
             let mut affinity: u32 = 0;
             unsafe {
                 if GetWindowDisplayAffinity(hwnd, &mut affinity).is_ok() {
-                    if affinity == WDA_EXCLUDEFROMCAPTURE {
+                    // An active LockDown session sets this flag itself.
+                    if affinity == WDA_EXCLUDEFROMCAPTURE && !crate::kiosk_os::is_kiosk_active() {
                         violations.push("DISPLAY_AFFINITY_VIOLATION: Window display affinity is set to WDA_EXCLUDEFROMCAPTURE. Screen capture cloaking tools are strictly forbidden.".to_string());
                     }
                 }
@@ -1286,6 +1256,18 @@ pub fn start_security_watchdog(app_handle: tauri::AppHandle) {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
 
+            #[cfg(target_os = "windows")]
+            if !crate::kiosk_os::is_kiosk_active() {
+                last_emitted.clear();
+                continue;
+            }
+            #[cfg(target_os = "windows")]
+            let (check_processes, check_overlays) = crate::permissions_onboarding::assessment_policy(&app_handle)
+                .and_then(Result::ok)
+                .map_or((true, true), |policy| (policy.check_background_apps(), policy.proctored));
+            #[cfg(not(target_os = "windows"))]
+            let (check_processes, check_overlays) = (true, true);
+
             // Check monitors on main window
             if let Some(window) = app_handle.get_webview_window("exam-kiosk") {
                 if let Ok(monitors) = window.available_monitors() {
@@ -1333,7 +1315,7 @@ pub fn start_security_watchdog(app_handle: tauri::AppHandle) {
             }
 
             // Check stealth overlay windows
-            let overlays = check_stealth_overlay_windows();
+            let overlays = if check_overlays { check_stealth_overlay_windows() } else { Vec::new() };
             if !overlays.is_empty() && should_emit(&mut last_emitted, "OVERLAY_WINDOW_DETECTED") {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1360,7 +1342,7 @@ pub fn start_security_watchdog(app_handle: tauri::AppHandle) {
             }
 
             // Check processes via zero-allocation persistent system
-            let forbidden_list = check_forbidden_processes();
+            let forbidden_list = if check_processes { check_forbidden_processes() } else { Vec::new() };
             if let Some(forbidden) = forbidden_list.first() {
                 if should_emit(&mut last_emitted, "FORBIDDEN_PROCESS_SPAWNED") {
                     let now = std::time::SystemTime::now()
@@ -1416,6 +1398,18 @@ pub fn start_security_watchdog(app_handle: tauri::AppHandle) {
             }
         }
     });
+}
+
+#[cfg(target_os = "windows")]
+fn is_protected_windows_process(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.trim_end_matches(".exe"),
+        "node" | "postgres" | "pg_ctl" | "redis-server" | "redis" | "docker"
+            | "docker desktop" | "dockerd" | "com.docker.backend" | "com.docker.service"
+            | "wsl" | "wslhost" | "wslservice" | "conhost" | "openconsole"
+            | "windowsterminal" | "cmd" | "powershell" | "pwsh"
+    )
 }
 
 #[tauri::command]
@@ -1532,6 +1526,7 @@ pub fn list_non_essential_apps() -> Result<Vec<RunningUserApp>, String> {
                     || lower == "shellexperiencehost.exe"
                     || lower == "textinputhost.exe"
                     || lower.contains("codeskill")
+                    || is_protected_windows_process(&lower)
                 {
                     continue;
                 }
@@ -1960,7 +1955,16 @@ pub fn open_system_privacy_settings(target: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn list_blocking_apps() -> Result<Vec<BlockingAppInfo>, String> {
+pub fn list_blocking_apps(app: tauri::AppHandle) -> Result<Vec<BlockingAppInfo>, String> {
+    #[cfg(target_os = "windows")]
+    if crate::permissions_onboarding::assessment_policy(&app)
+        .and_then(Result::ok)
+        .is_some_and(|policy| !policy.check_background_apps())
+    {
+        return Ok(Vec::new());
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
     if crate::WINDOWS_DEVELOPMENT {
         return Ok(Vec::new());
     }
@@ -2007,6 +2011,9 @@ pub fn list_blocking_apps() -> Result<Vec<BlockingAppInfo>, String> {
                         name: format!("{} ({})", name, forbidden_name),
                         category: "forbidden".to_string(),
                         bundle_or_path: exe.unwrap_or(cmd),
+                        #[cfg(target_os = "windows")]
+                        can_force_kill: !is_protected_windows_process(&name),
+                        #[cfg(not(target_os = "windows"))]
                         can_force_kill: true,
                     });
                 }
@@ -2032,13 +2039,16 @@ pub fn list_blocking_apps() -> Result<Vec<BlockingAppInfo>, String> {
 }
 
 #[tauri::command]
-pub fn kill_blocking_app(pid: u32, force: bool) -> Result<bool, String> {
+pub fn kill_blocking_app(app: tauri::AppHandle, pid: u32, force: bool) -> Result<bool, String> {
     if crate::WINDOWS_DEVELOPMENT {
         return Err("Process termination is disabled in the Windows development build".into());
     }
-    let blocking = list_blocking_apps()?;
-    if !blocking.iter().any(|a| a.pid == pid) {
+    let blocking = list_blocking_apps(app.clone())?;
+    let Some(target) = blocking.iter().find(|application| application.pid == pid) else {
         return Err(format!("PID {} is not in the list of recognized blocking applications", pid));
+    };
+    if !target.can_force_kill {
+        return Err("LockDown cannot close this protected application. Close the conflicting tool manually.".to_string());
     }
 
     log_diagnostic_entry("INFO", "SECURITY", &format!("Terminating blocking application PID {} (force={})", pid, force));
@@ -2089,7 +2099,7 @@ pub fn kill_blocking_app(pid: u32, force: bool) -> Result<bool, String> {
 
     std::thread::sleep(std::time::Duration::from_millis(600));
 
-    let still_running = list_blocking_apps()?
+    let still_running = list_blocking_apps(app)?
         .iter()
         .any(|a| a.pid == pid);
 
@@ -2097,17 +2107,17 @@ pub fn kill_blocking_app(pid: u32, force: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn kill_all_blocking_apps(force: bool) -> Result<Vec<BlockingAppInfo>, String> {
+pub fn kill_all_blocking_apps(app: tauri::AppHandle, force: bool) -> Result<Vec<BlockingAppInfo>, String> {
     if crate::WINDOWS_DEVELOPMENT {
         return Err("Process termination is disabled in the Windows development build".into());
     }
     log_diagnostic_entry("INFO", "SECURITY", &format!("Closing all blocking applications (force={})", force));
-    let apps = list_blocking_apps()?;
-    for app in &apps {
-        let _ = kill_blocking_app(app.pid, force);
+    let apps = list_blocking_apps(app.clone())?;
+    for blocking_app in &apps {
+        let _ = kill_blocking_app(app.clone(), blocking_app.pid, force);
     }
     std::thread::sleep(std::time::Duration::from_millis(600));
-    list_blocking_apps()
+    list_blocking_apps(app)
 }
 
 pub const VIRTUAL_CAMERA_BLOCKLIST: &[&str] = &[
@@ -2530,7 +2540,7 @@ pub fn run_full_system_diagnostic(app: tauri::AppHandle) -> Result<SystemDiagnos
         virtual_devices_detected: Vec::new(),
     });
 
-    let background_apps = list_blocking_apps().unwrap_or_default();
+    let background_apps = list_blocking_apps(app.clone()).unwrap_or_default();
 
     let start = std::time::Instant::now();
     let network_latency_ms = match std::net::TcpStream::connect_timeout(

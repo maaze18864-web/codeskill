@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import {
-  FileCheck2,
   Clock,
   Code2,
   ShieldCheck,
@@ -52,10 +51,6 @@ export function AssessmentPreview() {
 
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto space-y-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-border bg-muted/60 text-foreground text-xs font-semibold uppercase tracking-wider">
-            <FileCheck2 className="w-3.5 h-3.5 text-primary" />
-            <span>Structured Evaluation Pipeline</span>
-          </div>
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
             Assess skills with confidence.
           </h2>
@@ -100,7 +95,7 @@ export function AssessmentPreview() {
         <div className="max-w-4xl mx-auto rounded-2xl bg-card border border-border/80 p-6 sm:p-8 shadow-xl space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-4">
             <div>
-              <div className="text-xs font-mono uppercase text-muted-foreground">Active Examination</div>
+              <div className="text-xs font-mono uppercase text-muted-foreground">Sample assessment</div>
               <h4 className="text-lg font-bold text-foreground">Mid-Term Algorithmic Assessment 2026</h4>
             </div>
             <div className="flex items-center gap-3">

@@ -104,6 +104,23 @@ describe('Admission lifecycle at API and worker boundaries', () => {
     ).rejects.toThrow();
     expect(admission.reserve).not.toHaveBeenCalled();
   });
+  it('queues only custom input IDs present in the Run request', async () => {
+    await expect(
+      controller().runCode(userId, {
+        ...body,
+        config: { customInputCaseIds: [2] },
+      }),
+    ).rejects.toThrow('Invalid custom input case IDs');
+    expect(admission.reserve).not.toHaveBeenCalled();
+
+    const config = { customInputCaseIds: [1] };
+    await controller().runCode(userId, { ...body, config });
+    expect(queue.add).toHaveBeenCalledWith(
+      'run-code',
+      expect.objectContaining({ config }),
+      expect.anything(),
+    );
+  });
   it('releases a Run reservation when queue insertion fails', async () => {
     queue.add.mockRejectedValue(new Error('queue offline'));
     await expect(controller().runCode(userId, body)).rejects.toBeInstanceOf(

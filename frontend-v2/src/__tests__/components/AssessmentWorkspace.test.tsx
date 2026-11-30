@@ -19,8 +19,8 @@ jest.mock("@/hooks/useAssessmentMedia", () => ({ useAssessmentMedia: () => ({
   videoRef: { current: null }, attachVideo: jest.fn(), cameraActive: true, micActive: true, audioLevel: 0,
   faceCount: 1, faceDetectionStatus: "active", stopCamera: jest.fn(),
 }) }));
-jest.mock("@/components/assessment/SafeExamBrowser", () => ({ children, onFullscreenEntered }: any) =>
-  <div><button onClick={onFullscreenEntered}>Start workspace</button>{children}</div>);
+jest.mock("@/components/assessment/SafeExamBrowser", () => ({ children, isEnabled, onFullscreenEntered }: any) =>
+  <div>{isEnabled && <button onClick={onFullscreenEntered}>Start workspace</button>}{children}</div>);
 
 const questions = [
   { _id: "mcq", question: "Choose the keyword", questionType: "MCQ", topic: "Basics", options: ["const", "other"], marks: 1 },
@@ -28,9 +28,12 @@ const questions = [
     testCases: [{ input: "hello", expected: "hello" }, { input: "secret", expected: "secret", isHidden: true }] },
   { _id: "last", question: "Choose the output", questionType: "MCQ", options: ["one", "two"], marks: 1 },
 ];
-async function start() {
+async function enterWorkspace() {
   render(<Page params={Promise.resolve({ id: "workspace" })} />);
-  fireEvent.click(screen.getByRole("button", { name: "Start workspace" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start workspace" }));
+}
+async function start() {
+  await enterWorkspace();
   await screen.findByRole("region", { name: "Question statement" });
 }
 beforeEach(() => {
@@ -189,9 +192,7 @@ it("loads each question's uploaded language templates and keeps edits question-l
     questions: customQuestions,
     savedResponses: customQuestions.map((question) => ({ questionId: question._id, code: "", language: "python", status: "unvisited" })),
   } } as any);
-  render(<Page params={Promise.resolve({ id: "workspace" })} />);
-  fireEvent.click(screen.getByRole("button", { name: "Start workspace" }));
-  await screen.findByRole("textbox", { name: "Assessment code editor" });
+  await enterWorkspace();
 
   const editor = await screen.findByRole("textbox", { name: "Assessment code editor" });
   expect(editor).toHaveValue("CUSTOM_PYTHON_ONE");
@@ -238,8 +239,7 @@ it("hides C++ main from editing but sends the original driver with the edited so
     savedResponses: [{ questionId: "driver-question", code: "", language: "cpp", status: "unvisited" }],
   } } as any);
 
-  render(<Page params={Promise.resolve({ id: "workspace" })} />);
-  fireEvent.click(screen.getByRole("button", { name: "Start workspace" }));
+  await enterWorkspace();
   const editor = await screen.findByRole("textbox", { name: "Assessment code editor" });
   expect(editor).toHaveValue("#include <iostream>\nint solve() { return 0; }\n\n");
   expect((editor as HTMLTextAreaElement).value).not.toContain("int main()");
@@ -282,8 +282,7 @@ it("hides a Python main guard while retaining it in run and submission source", 
     savedResponses: [{ questionId: "python-driver-question", code: "", language: "python", status: "unvisited" }],
   } } as any);
 
-  render(<Page params={Promise.resolve({ id: "workspace" })} />);
-  fireEvent.click(screen.getByRole("button", { name: "Start workspace" }));
+  await enterWorkspace();
   const editor = await screen.findByRole("textbox", { name: "Assessment code editor" });
   expect(editor).toHaveValue("def solve():\n    return 0\n\n");
   fireEvent.change(editor, { target: { value: "def solve():\n    return 42\n\n" } });
@@ -326,8 +325,7 @@ it("leaves main method visible and editable when hideMainMethod is false or unde
     savedResponses: [{ questionId: "visible-driver-question", code: "", language: "cpp", status: "unvisited" }],
   } } as any);
 
-  render(<Page params={Promise.resolve({ id: "workspace" })} />);
-  fireEvent.click(screen.getByRole("button", { name: "Start workspace" }));
+  await enterWorkspace();
   const editor = await screen.findByRole("textbox", { name: "Assessment code editor" });
   expect(editor).toHaveValue(starterCode);
   expect((editor as HTMLTextAreaElement).value).toContain("int main()");

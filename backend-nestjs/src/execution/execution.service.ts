@@ -442,9 +442,13 @@ export class ExecutionService {
     // Normalize test cases — support both formats:
     //   { input: "5\n1 2 3 4 5", expected: "15" }       — stdin/stdout
     //   { input: { nums: [2,7,11,15], target: 9 }, expected: [0,1] }  — structured
+    const customInputCaseIds = new Set<string | number>(
+      Array.isArray(config.customInputCaseIds) ? config.customInputCaseIds : [],
+    );
     const normalizedTestCases: TestCaseInput[] = testCases.map((tc, i) => ({
       id: tc.id ?? i + 1,
       input: this.normalizeInput(tc.input, functionMode),
+      customInput: customInputCaseIds.has(tc.id),
       expected:
         (config.exactOutput || this.provider !== 'legacy') &&
         typeof (tc.expected ?? tc.output) === 'string'
@@ -566,7 +570,8 @@ export class ExecutionService {
         status = Status.RUNTIME_ERROR;
       const passed =
         status === Status.ACCEPTED &&
-        (config.customInput === true ||
+        (tc.customInput ||
+          config.customInput === true ||
           compareOutput(output, tc.expected, config));
       if (status === Status.ACCEPTED && !passed) status = Status.WRONG_ANSWER;
       return {
@@ -646,7 +651,8 @@ export class ExecutionService {
       .toString('utf8');
     const passed =
       status === Status.ACCEPTED &&
-      (config.customInput === true ||
+      (tc.customInput ||
+        config.customInput === true ||
         compareOutput(output, tc.expected, config));
     if (status === Status.ACCEPTED && !passed) status = Status.WRONG_ANSWER;
     const diagnostic =
@@ -1068,7 +1074,8 @@ export class ExecutionService {
 
         // Compare output
         const actualOutput = stdout.trim();
-        const passed = this.compareOutput(actualOutput, tc.expected);
+        const passed =
+          tc.customInput || this.compareOutput(actualOutput, tc.expected);
 
         resolve({
           id: tc.id,

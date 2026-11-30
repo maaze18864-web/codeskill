@@ -47,6 +47,7 @@ export interface TestCaseInput {
   id: number | string;
   input: string;
   expected: string;
+  customInput?: boolean;
 }
 
 export interface TestCaseResult {

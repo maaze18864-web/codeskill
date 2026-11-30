@@ -1,15 +1,12 @@
-'use client';
-
-import React from 'react';
-import type { ComponentProps, ReactNode } from 'react';
+import { BrandLogo } from "@/components/BrandLogo";
+import type { ComponentType } from 'react';
 import Link from 'next/link';
-import { motion, useReducedMotion } from 'framer-motion';
-import { GraduationCap, ShieldCheck } from 'lucide-react';
+import { GraduationCap } from 'lucide-react';
 
 export interface FooterLink {
   title: string;
   href: string;
-  icon?: React.ComponentType<{ className?: string }>;
+  icon?: ComponentType<{ className?: string }>;
 }
 
 export interface FooterSection {
@@ -81,10 +78,10 @@ const defaultFooterLinks: FooterSection[] = [
   {
     label: 'Connect & Community',
     links: [
-      { title: 'LinkedIn', href: 'https://linkedin.com', icon: LinkedInIcon },
-      { title: 'YouTube', href: 'https://youtube.com', icon: YouTubeIcon },
-      { title: 'Instagram', href: 'https://instagram.com', icon: InstagramIcon },
-      { title: 'Facebook', href: 'https://facebook.com', icon: FacebookIcon },
+      { title: 'LinkedIn', href: 'https://www.linkedin.com/school/chandigarh-university/', icon: LinkedInIcon },
+      { title: 'YouTube', href: 'https://www.youtube.com/user/chandigarhuniversity', icon: YouTubeIcon },
+      { title: 'Instagram', href: 'https://www.instagram.com/chandigarhuniversity/', icon: InstagramIcon },
+      { title: 'Facebook', href: 'https://www.facebook.com/chandigarhuniversitygharuan', icon: FacebookIcon },
     ],
   },
 ];
@@ -95,99 +92,37 @@ export function FooterSectionView({
   tagline = 'Standardized examination portal and algorithmic skill-building platform engineered for developers, students, and technical evaluations.',
   className = '',
 }: FooterSectionProps) {
+  const linkClass = "relative inline-flex min-h-8 items-center gap-2 rounded-sm text-sm leading-snug text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary after:absolute after:inset-x-0 after:bottom-0 after:h-px after:origin-left after:scale-x-0 after:bg-linear-to-r after:from-indigo-500 after:to-pink-500 after:content-[''] hover:after:scale-x-100 focus-visible:after:scale-x-100 motion-safe:transition-[color,transform] motion-safe:duration-300 motion-safe:after:transition-transform motion-safe:after:duration-300 motion-safe:hover:translate-x-1.5 lg:text-base";
+
   return (
-    <footer
-      className={`relative w-full max-w-7xl mx-auto flex flex-col items-center justify-center rounded-t-3xl border-t border-border/70 bg-[radial-gradient(35%_128px_at_50%_0%,rgba(200,16,46,0.12),transparent)] px-6 py-12 lg:py-16 ${className}`}
-    >
-      <div className="bg-primary/30 absolute top-0 right-1/2 left-1/2 h-px w-1/3 -translate-x-1/2 -translate-y-1/2 rounded-full blur" />
-
-      <div className="grid w-full gap-8 xl:grid-cols-3 xl:gap-8">
-        <AnimatedContainer className="space-y-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl overflow-hidden bg-slate-950 border border-primary/30 shadow-xs flex items-center justify-center p-1.5 shrink-0 mt-0.5">
-              <svg viewBox="0 0 160 160" className="w-full h-full" fill="none">
-                <polygon
-                  points="80,10 145,45 145,115 80,150 15,115 15,45"
-                  fill="#0F172A"
-                  stroke="#C8102E"
-                  strokeWidth="8"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M60 62 L40 80 L60 98"
-                  stroke="#FFFFFF"
-                  strokeWidth="10"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M85 55 L75 105"
-                  stroke="#C8102E"
-                  strokeWidth="10"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M100 62 L120 80 L100 98"
-                  stroke="#38BDF8"
-                  strokeWidth="10"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-extrabold text-xl text-foreground tracking-tight">
-                  {brandName}
-                </span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                  by Chandigarh University
-                </span>
-              </div>
-              <p className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                <GraduationCap className="w-3.5 h-3.5 text-primary shrink-0" />
-                <span>Department of Skill Development &amp; Lab</span>
-              </p>
-            </div>
+    <footer className={`rounded-t-[2.5rem] border border-b-0 border-border bg-background px-5 pb-10 pt-10 text-foreground sm:px-6 lg:px-[5vw] lg:pt-[4.5rem] ${className}`}>
+      <div className="mx-auto w-full">
+        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2.25fr)_minmax(0,4fr)] xl:gap-9">
+          <div className="min-w-0 space-y-4 lg:space-y-5">
+            <Link href="/" className="inline-flex max-w-full rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
+              <BrandLogo alt={`${brandName} by Chandigarh University`} className="w-56 sm:w-[17rem]" />
+            </Link>
+            <p className="flex items-center gap-2 text-sm font-semibold leading-snug text-emerald-700 dark:text-emerald-300 lg:text-base">
+              <GraduationCap aria-hidden="true" className="size-5 shrink-0" /> Department of Skill Development
+            </p>
+            <p className="max-w-[30rem] text-sm leading-relaxed text-muted-foreground lg:text-[1.05rem]">{tagline}</p>
           </div>
 
-          <p className="text-xs text-muted-foreground leading-relaxed max-w-sm">
-            {tagline}
-          </p>
-
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-muted/60 text-muted-foreground border border-border text-[11px] font-medium">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-            <span>Proctored &amp; Verified Examination Infrastructure</span>
-          </div>
-        </AnimatedContainer>
-
-        <div className="mt-8 grid grid-cols-2 gap-8 md:grid-cols-4 xl:col-span-2 xl:mt-0">
-          {sections.map((section, index) => (
-            <AnimatedContainer key={section.label} delay={0.1 + index * 0.1}>
-              <div className="mb-8 md:mb-0">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                  {section.label}
-                </h3>
-                <ul className="text-muted-foreground mt-4 space-y-2.5 text-xs">
+          <nav aria-label="Footer" className="grid min-w-0 grid-cols-2 items-start gap-x-5 gap-y-8 md:grid-cols-4 md:gap-x-6 xl:gap-x-7">
+            {sections.map((section) => (
+              <div key={section.label} className="min-w-0">
+                <h3 className="mb-3 text-sm font-extrabold uppercase leading-snug tracking-[0.06em] lg:mb-6">{section.label}</h3>
+                <ul className="grid gap-1.5 lg:gap-2">
                   {section.links.map((link) => (
                     <li key={link.title}>
                       {link.href.startsWith('http') ? (
-                        <a
-                          href={link.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="hover:text-foreground inline-flex items-center transition-all duration-300"
-                        >
-                          {link.icon && <link.icon className="me-1.5 size-3.5" />}
+                        <a href={link.href} target="_blank" rel="noopener noreferrer" className={linkClass}>
+                          {link.icon && <link.icon className="size-4 shrink-0" />}
                           {link.title}
                         </a>
                       ) : (
-                        <Link
-                          href={link.href}
-                          className="hover:text-foreground inline-flex items-center transition-all duration-300"
-                        >
-                          {link.icon && <link.icon className="me-1.5 size-3.5" />}
+                        <Link href={link.href} prefetch={false} className={linkClass}>
+                          {link.icon && <link.icon className="size-4 shrink-0" />}
                           {link.title}
                         </Link>
                       )}
@@ -195,44 +130,16 @@ export function FooterSectionView({
                   ))}
                 </ul>
               </div>
-            </AnimatedContainer>
-          ))}
+            ))}
+          </nav>
         </div>
-      </div>
 
-      {/* Centered Full-Width Bottom Bar */}
-      <div className="w-full pt-8 mt-12 border-t border-border/50 text-center flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
-        <p className="text-center text-xs text-muted-foreground">
-          © {new Date().getFullYear()} <span className="font-semibold text-foreground">{brandName}</span> • Department of Skill Development &amp; Lab, Chandigarh University. All rights reserved.
+        <p className="mt-10 border-t border-border pt-6 lg:mt-12 text-center text-xs leading-relaxed text-muted-foreground">
+          © {new Date().getFullYear()} <span className="font-semibold text-foreground">{brandName}</span>{" · "}
+          Department of Skill Development &amp; Lab, Chandigarh University. All rights reserved.
         </p>
       </div>
     </footer>
-  );
-}
-
-type ViewAnimationProps = {
-  delay?: number;
-  className?: ComponentProps<typeof motion.div>['className'];
-  children: ReactNode;
-};
-
-function AnimatedContainer({ className, delay = 0.1, children }: ViewAnimationProps) {
-  const shouldReduceMotion = useReducedMotion();
-
-  if (shouldReduceMotion) {
-    return <div className={className}>{children}</div>;
-  }
-
-  return (
-    <motion.div
-      initial={{ filter: 'blur(4px)', translateY: -8, opacity: 0 }}
-      whileInView={{ filter: 'blur(0px)', translateY: 0, opacity: 1 }}
-      viewport={{ once: true }}
-      transition={{ delay, duration: 0.8 }}
-      className={className}
-    >
-      {children}
-    </motion.div>
   );
 }
 

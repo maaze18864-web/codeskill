@@ -16,7 +16,7 @@ const roboto = localFont({
 
 export const metadata: Metadata = {
   metadataBase: new URL(getSiteUrl()),
-  title: "CodeSkill — Algorithmic Assessment & Skill System",
+  title: "CodeSkill — Coding Practice and Assessments",
   description:
     "Practice DSA, solve coding problems, take proctored assessments, and prepare for technical interviews with CodeSkill.",
   keywords: [
@@ -30,7 +30,7 @@ export const metadata: Metadata = {
     "coding evaluation",
   ],
   openGraph: {
-    title: "CodeSkill — Algorithmic Assessment & Skill System",
+    title: "CodeSkill — Coding Practice and Assessments",
     description:
       "Practice DSA, solve coding problems, take proctored assessments, and prepare for technical interviews with CodeSkill.",
     type: "website",

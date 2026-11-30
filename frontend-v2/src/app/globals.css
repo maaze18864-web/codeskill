@@ -149,7 +149,19 @@ body {
 .codeskill-home :is([class*="rounded-2xl"][class*="border"], [class*="rounded-xl"][class*="border"], [class*="rounded-lg"][class*="border"]) {
   border-color: rgb(203 213 225 / 0.65);
   box-shadow: 0 14px 36px -28px rgb(15 23 42 / 0.25);
-  backdrop-filter: blur(12px);
+}
+
+.codeskill-home h2 {
+  font-size: clamp(1.625rem, 3.25vw, 2.75rem);
+  font-weight: 650;
+  line-height: 1.13;
+  letter-spacing: -0.042em;
+  overflow-wrap: break-word;
+}
+
+@keyframes problem-preview-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .dark .codeskill-home :is([class*="rounded-2xl"][class*="border"], [class*="rounded-xl"][class*="border"], [class*="rounded-lg"][class*="border"]) {
@@ -1335,10 +1347,6 @@ html.dark .codeskill-home > section:not(:first-child) {
 html.dark .codeskill-home > section:not(:first-child) [class*="bg-[radial-gradient"],
 html.dark .codeskill-home > section:not(:first-child) [class*="bg-gradient-"] {
   background-image: none;
-}
-html.dark:has(.codeskill-home) header > div {
-  background: var(--cs-surface);
-  border-color: var(--cs-border);
 }
 html.dark .codeskill-home > section:not(:first-child) :is(input, select, textarea) {
   background: var(--cs-surface);

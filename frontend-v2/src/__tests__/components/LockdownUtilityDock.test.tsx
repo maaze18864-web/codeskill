@@ -4,6 +4,8 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import LockdownUtilityDock from "@/components/assessment/LockdownUtilityDock";
 import * as lockdownBridge from "@/lib/lockdown-bridge";
 
+type LockdownUtilityDockProps = React.ComponentProps<typeof LockdownUtilityDock>;
+
 jest.mock("@/lib/lockdown-bridge", () => ({
   getBatteryStatus: jest.fn().mockResolvedValue({
     percentage: 100,
@@ -23,13 +25,31 @@ jest.mock("@/lib/lockdown-bridge", () => ({
   releaseLockdownKiosk: jest.fn().mockResolvedValue(undefined),
 }));
 
+async function renderDock(props: LockdownUtilityDockProps = {}) {
+  const result = render(<LockdownUtilityDock {...props} />);
+
+  await waitFor(() => {
+    expect(lockdownBridge.getBatteryStatus).toHaveBeenCalled();
+    expect(lockdownBridge.getSystemVolume).toHaveBeenCalled();
+    expect(lockdownBridge.getKeyboardLayout).toHaveBeenCalled();
+    expect(lockdownBridge.getSyncedTimestampMs).toHaveBeenCalled();
+  });
+
+  // Let the component's initial telemetry promise settle before the test
+  // continues. This keeps React's asynchronous state updates within Testing
+  // Library's `act` boundary instead of leaking warnings into CI output.
+  await screen.findByText("AC Power");
+
+  return result;
+}
+
 describe("LockdownUtilityDock Component", () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
   it("renders collapsed by default with LockDown badge, grip handle, and expand button", async () => {
-    render(<LockdownUtilityDock assessmentId="test-exam-123" />);
+    await renderDock({ assessmentId: "test-exam-123" });
 
     expect(screen.getByLabelText("CodeSkill LockDown Security Utility Dock")).toBeInTheDocument();
     expect(screen.getByLabelText("Drag utility dock")).toBeInTheDocument();
@@ -39,8 +59,21 @@ describe("LockdownUtilityDock Component", () => {
     expect(await screen.findByText("AC Power")).toBeInTheDocument();
   });
 
+  it("anchors the macOS assessment dock above the actions when collapsed or expanded", async () => {
+    await renderDock({ bottomInset: 58, showSyncStatus: false });
+    const dock = screen.getByLabelText("CodeSkill LockDown Security Utility Dock");
+    expect(dock).toHaveStyle({ left: "16px", bottom: "58px" });
+
+    fireEvent.click(screen.getByTitle("Expand utility dock controls"));
+    expect(await screen.findByTitle("Collapse utility dock")).toBeInTheDocument();
+    expect(dock).toHaveStyle({ bottom: "58px" });
+    fireEvent.click(screen.getByTitle("Collapse utility dock"));
+    expect(screen.getByTitle("Expand utility dock controls")).toBeInTheDocument();
+    expect(dock).toHaveStyle({ bottom: "58px" });
+  });
+
   it("drags from a status badge or button without activating the dragged button", async () => {
-    render(<LockdownUtilityDock />);
+    await renderDock();
     const dock = screen.getByLabelText("CodeSkill LockDown Security Utility Dock");
     const badge = screen.getByText("LockDown");
     const expand = screen.getByTitle("Expand utility dock controls");
@@ -70,13 +103,11 @@ describe("LockdownUtilityDock Component", () => {
   });
 
   it("expands controls when expand button is clicked", async () => {
-    render(
-      <LockdownUtilityDock
-        assessmentId="test-exam-123"
-        allowCalculators={true}
-        referencePdfUrl="https://example.com/ref.pdf"
-      />
-    );
+    await renderDock({
+      assessmentId: "test-exam-123",
+      allowCalculators: true,
+      referencePdfUrl: "https://example.com/ref.pdf",
+    });
 
     const expandBtn = screen.getByTitle("Expand utility dock controls");
     fireEvent.click(expandBtn);
@@ -91,7 +122,7 @@ describe("LockdownUtilityDock Component", () => {
   });
 
   it("collapses when clicking the collapse button", async () => {
-    render(<LockdownUtilityDock assessmentId="test-exam-123" />);
+    await renderDock({ assessmentId: "test-exam-123" });
 
     // Expand
     fireEvent.click(screen.getByTitle("Expand utility dock controls"));
@@ -103,7 +134,7 @@ describe("LockdownUtilityDock Component", () => {
   });
 
   it("opens the scientific calculator modal and evaluates calculation", async () => {
-    render(<LockdownUtilityDock assessmentId="test-exam-123" allowCalculators={true} />);
+    await renderDock({ assessmentId: "test-exam-123", allowCalculators: true });
 
     // Expand dock and click calculator
     fireEvent.click(screen.getByTitle("Expand utility dock controls"));
@@ -121,7 +152,7 @@ describe("LockdownUtilityDock Component", () => {
   });
 
   it("opens the scratchpad modal and saves input", async () => {
-    render(<LockdownUtilityDock assessmentId="test-exam-123" />);
+    await renderDock({ assessmentId: "test-exam-123" });
 
     // Expand dock and click scratchpad
     fireEvent.click(screen.getByTitle("Expand utility dock controls"));
@@ -139,7 +170,7 @@ describe("LockdownUtilityDock Component", () => {
   });
 
   it("opens the Wi-Fi scanner modal and shows networks with manual connection option", async () => {
-    render(<LockdownUtilityDock assessmentId="test-exam-123" />);
+    await renderDock({ assessmentId: "test-exam-123" });
 
     // Wi-Fi button is visible on both collapsed and expanded states
     const wifiBtn = screen.getByTitle("Wi-Fi Connection & In-Dock Reconnect");

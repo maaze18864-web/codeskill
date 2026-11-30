@@ -127,6 +127,13 @@ export class ExecutionController {
           type: 'object',
           description:
             'Optional execution configuration (timeLimit, memoryLimit, etc.)',
+          properties: {
+            customInputCaseIds: {
+              type: 'array',
+              items: { oneOf: [{ type: 'string' }, { type: 'number' }] },
+              description: 'Run these cases without comparing their stdout to an expected value.',
+            },
+          },
         },
       },
     },
@@ -193,6 +200,7 @@ export class ExecutionController {
       'floatTolerance',
       'floatRelativeTolerance',
       'customInput',
+      'customInputCaseIds',
     ];
     if (Object.keys(config).some((key) => !allowedConfig.includes(key)))
       throw new BadRequestException('Unsupported execution configuration');
@@ -211,6 +219,21 @@ export class ExecutionController {
         throw new BadRequestException('Invalid execution limits');
     }
     this.executionService.validateRequest(code, testCases);
+    if (config.customInputCaseIds !== undefined) {
+      const caseIds = new Set(testCases.map((testCase) => testCase.id));
+      const customIds = config.customInputCaseIds;
+      if (
+        !Array.isArray(customIds) ||
+        customIds.length > testCases.length ||
+        customIds.some(
+          (id) =>
+            (typeof id !== 'string' && typeof id !== 'number') ||
+            !caseIds.has(id),
+        )
+      ) {
+        throw new BadRequestException('Invalid custom input case IDs');
+      }
+    }
     await this.assertQueueCapacity();
     const executionId = body.executionId || randomUUID();
     const admissionId = await this.admission.reserve(userId, {

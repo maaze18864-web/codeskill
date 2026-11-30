@@ -99,6 +99,21 @@ describe('Piston judge normalization (mock execution responses)', () => {
   it('supports raw custom input without grading against an empty expectation', async () => {
     expect((await run({ customInput: true }))[0].status).toBe(Status.ACCEPTED);
   });
+  it('checks expected output only for default cases in a mixed run', async () => {
+    const results = await service.executeCode(
+      'python',
+      'print(30)',
+      [
+        { id: 'sample-1', input: '10 20', expected: '31' },
+        { id: 'custom-1', input: '15 15', expected: '' },
+      ],
+      { customInputCaseIds: ['custom-1'] },
+    );
+    expect(results).toMatchObject([
+      { id: 'sample-1', status: Status.WRONG_ANSWER, passed: false, output: '30\n' },
+      { id: 'custom-1', status: Status.ACCEPTED, passed: true, output: '30\n' },
+    ]);
+  });
   it('generates the existing function harness and sends inputs only through stdin', async () => {
     await service.executeCode(
       'python',

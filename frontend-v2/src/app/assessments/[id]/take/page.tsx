@@ -157,7 +157,7 @@ interface ViolationEvent {
 
 const MAX_FACE_WARNINGS = 5;
 
-const subscribeToHydration = () => () => {};
+const subscribeToHydration = () => () => { };
 const MacLockdownEditor = memo(DSAAssessmentEditor);
 
 function subscribeToConnection(onChange: () => void) {
@@ -390,7 +390,7 @@ function AssessmentAttempt({ id }: { id: string }) {
         if (prefetched && prefetched.length > 0) {
           setQuestions(prefetched as any);
         }
-      } catch {}
+      } catch { }
       void (async () => {
         try {
           const persisted = await LockdownSessionStore.loadState(id);
@@ -450,7 +450,7 @@ function AssessmentAttempt({ id }: { id: string }) {
                 timestamp: violation.timestamp,
               },
             ],
-          }).catch(() => {});
+          }).catch(() => { });
         }
       } catch (err) {
         console.warn("Failed to forward environment violation:", err);
@@ -620,7 +620,7 @@ function AssessmentAttempt({ id }: { id: string }) {
 
           if (compactLockdown && getAssessmentFaceReference(id)) {
             // Fetch and initialize cached models while the pre-exam checks are running.
-            void prepareAssessmentFaceVerification().catch(() => {});
+            void prepareAssessmentFaceVerification().catch(() => { });
           }
 
           // Check authoritative server resume state
@@ -668,7 +668,7 @@ function AssessmentAttempt({ id }: { id: string }) {
                 if (typeof resumeData.currentQuestionStartedAtEpochMs === "number") {
                   setQuestionDeadlineAtEpochMs(
                     resumeData.currentQuestionStartedAtEpochMs
-                      + Math.max(0, resumeData.questionTimeLimitSeconds || 0) * 1000,
+                    + Math.max(0, resumeData.questionTimeLimitSeconds || 0) * 1000,
                   );
                 }
                 if (typeof resumeData.navigationVersion === "number") {
@@ -845,10 +845,9 @@ function AssessmentAttempt({ id }: { id: string }) {
           id: Date.now(),
           message:
             type === "multiple_faces_detected"
-              ? `Warning ${
-                  updated.filter((event) => event.type === "multiple_faces_detected")
-                    .length
-                }/${MAX_FACE_WARNINGS}: ${details} The test will end at warning ${MAX_FACE_WARNINGS}.`
+              ? `Warning ${updated.filter((event) => event.type === "multiple_faces_detected")
+                .length
+              }/${MAX_FACE_WARNINGS}: ${details} The test will end at warning ${MAX_FACE_WARNINGS}.`
               : details,
           type: type === "tab_switch" ? "alert" : "warning",
         });
@@ -878,7 +877,7 @@ function AssessmentAttempt({ id }: { id: string }) {
         responses: formattedResponses,
         timeSpentSeconds: Math.floor((Date.now() - startedAt.getTime()) / 1000),
         violations: updated,
-      }).catch(() => {});
+      }).catch(() => { });
     },
     [id, questions, startedAt, proctoring?.detectTabSwitch, lockSectionsSequentially, lockQuestionsSequentially, activeSectionId, permittedQuestionIndex]
   );
@@ -910,7 +909,7 @@ function AssessmentAttempt({ id }: { id: string }) {
     startAttemptRequestedRef.current = true;
     setIsLoading(true);
     try {
-      if (mediaRequirements.requireCamera && !getAssessmentFaceReference(id) && compactLockdown) {
+      if (mediaRequirements.requireCamera && !getAssessmentFaceReference(id)) {
         console.warn("[LockDown Start] Missing face reference in LockDown session; redirecting to briefing page /assessments/" + id);
         if (isLockdownClient()) {
           router.replace(`/assessments/${id}`);
@@ -1194,7 +1193,7 @@ function AssessmentAttempt({ id }: { id: string }) {
         : Array.isArray(message)
           ? message.join(" ")
           : message || (isWindowsLockdownClient() ? err?.message : null)
-            || "We could not start this assessment. Please check your attempt eligibility and try again.";
+          || "We could not start this assessment. Please check your attempt eligibility and try again.";
       lockdownLogger.warn("ASSESSMENT_START", "start_attempt_failed", {
         assessmentId: id,
         statusCode: err?.response?.status ?? null,
@@ -1206,7 +1205,7 @@ function AssessmentAttempt({ id }: { id: string }) {
       });
       setStartError(resolvedMessage);
       startAttemptRequestedRef.current = false;
-      if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      if (document.fullscreenElement) await document.exitFullscreen().catch(() => { });
     } finally {
       setIsLoading(false);
     }
@@ -1345,7 +1344,7 @@ function AssessmentAttempt({ id }: { id: string }) {
       clearAssessmentFaceReference(id);
       try {
         localStorage.removeItem(`codeskill_sections_done_${id}`);
-      } catch {}
+      } catch { }
 
       // Acknowledge receipt and transition to 10-second post-submission feedback
       const receiptId = `CSL-SUB-${id.slice(0, 8).toUpperCase()}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
@@ -1757,7 +1756,7 @@ function AssessmentAttempt({ id }: { id: string }) {
   const enforceFullscreen = proctoring?.enforceFullscreen !== false;
   const toggleFullscreen = useCallback(() => {
     if (isDocumentFullscreen()) {
-      if (!enforceFullscreen) void document.exitFullscreen().catch(() => {});
+      if (!enforceFullscreen) void document.exitFullscreen().catch(() => { });
     } else {
       void enterDocumentFullscreen().catch(() => setWarningToast({ id: Date.now(), message: "Fullscreen could not be enabled. Please allow fullscreen and try again.", type: "warning" }));
     }
@@ -1918,12 +1917,14 @@ function AssessmentAttempt({ id }: { id: string }) {
     const previous = responsesRef.current[currentQ._id];
     const removing = previous?.status === "marked_for_review";
     const hasAnswer = (previous?.selectedAnswers && previous.selectedAnswers.length > 0) || (previous?.selectedAnswer ?? -1) >= 0 || Boolean(previous?.code?.trim());
-    const next = { ...responsesRef.current, [currentQ._id]: {
-      ...previous,
-      selectedAnswer: previous?.selectedAnswer ?? -1,
-      selectedAnswers: previous?.selectedAnswers,
-      status: removing ? (hasAnswer ? "answered" : "skipped") : "marked_for_review",
-    } };
+    const next = {
+      ...responsesRef.current, [currentQ._id]: {
+        ...previous,
+        selectedAnswer: previous?.selectedAnswer ?? -1,
+        selectedAnswers: previous?.selectedAnswers,
+        status: removing ? (hasAnswer ? "answered" : "skipped") : "marked_for_review",
+      }
+    };
     responsesRef.current = next;
     setResponses(next);
     // Removing review keeps the candidate on this question.
@@ -2071,12 +2072,12 @@ function AssessmentAttempt({ id }: { id: string }) {
   const sectionGroups = useMemo(() => {
     if (!questions.length) return [];
     const map = new Map<string, { id: string; title: string; order: number; questionIndices: number[] }>();
-    
+
     questions.forEach((q, idx) => {
       const id = q.sectionId || q.sectionTitle || "default";
       const title = q.sectionTitle || "General Section";
       const order = typeof q.sectionOrder === "number" ? q.sectionOrder : 0;
-      
+
       if (!map.has(id)) {
         map.set(id, {
           id,
@@ -2381,8 +2382,8 @@ function AssessmentAttempt({ id }: { id: string }) {
           );
           setQuestionTimeLeftSeconds(questionLimit > 0
             ? Math.max(0, Math.ceil(
-                (questionStartedAtEpochMs + questionLimit * 1000 - (Date.now() + serverClockOffsetMsRef.current)) / 1000,
-              ))
+              (questionStartedAtEpochMs + questionLimit * 1000 - (Date.now() + serverClockOffsetMsRef.current)) / 1000,
+            ))
             : 0);
           questionTimerExpiryHandledRef.current = false;
           setNavigationVersion(navigation.navigationVersion ?? navigationVersion + 1);
@@ -2875,839 +2876,831 @@ function AssessmentAttempt({ id }: { id: string }) {
       allowFindOnPage={allowFindOnPage}
       accommodations={accommodations}
     >
-    <SafeExamBrowser
-      isEnabled={!isSubmitting}
-      requireFullscreen={proctoring?.enforceFullscreen !== false && !isLockdownClient()}
-      detectTabSwitch={proctoring?.detectTabSwitch !== false}
-      blockCopyPaste={proctoring?.blockCopyPaste !== false}
-      monitorViolations={loadedAssessmentId === id}
-      autoSubmitOnViolation={proctoring?.mode !== 'partial_proctored' && proctoring?.autoSubmitOnViolation !== false}
-      onFullscreenEntered={beginAssessmentAfterFullscreen}
-      maxWarnings={proctoring?.maxTabSwitches ?? maxTabSwitches}
-      onTerminate={() => submitExam(true)}
-      onViolation={recordViolation}
-      activeMediaStream={mediaStream}
-      requireCamera={mediaRequirements.requireCamera}
-      requireMicrophone={mediaRequirements.requireMicrophone}
-      isExamSubmitted={isExamSubmitted}
-      assessmentId={id}
-      candidateId={resolvedCandidateId}
-      candidateIdentifier={resolvedCandidateIdentifier}
-      attestationSessionId={attestedSessionId}
-      enableForensicWatermark={enableForensicWatermark}
-      reconnectMedia={reconnectMedia}
-    >
-      <div ref={examPageRef} data-assessment-page-capture className={`h-dvh overflow-hidden bg-background text-foreground font-sans flex flex-col relative [touch-action:pan-x_pan-y_pinch-zoom] ${proctoring?.blockCopyPaste !== false ? "select-none" : ""}`}>
-      <AssessmentTakeHeader
-        questionNumber={currentIndex + 1}
-        totalQuestionCount={totalQuestionCount}
-        assessmentCode={assessmentCode}
-        topic={currentQ.topic}
-        subtopic={currentQ.subtopic}
-        isLockdownActive={isLockdownActive}
-        showPenalty={proctoring?.mode === "partial_proctored" || (proctoring?.violationPenaltyMarks ?? 0) > 0 || totalPenaltyMarks > 0}
-        totalPenaltyMarks={totalPenaltyMarks}
-        violationCount={violations.length}
-        timeRemaining={formatTime(timeLeftSeconds)}
-        isTimeCritical={isTimeCritical}
-        questionTimeRemaining={isSequentialActive && questionTimeLimitSeconds > 0 ? formatTime(questionTimeLeftSeconds) : undefined}
-        isQuestionTimeCritical={questionTimeLeftSeconds <= 10}
-        syncStatus={syncStatus}
-        pendingSyncCount={syncStatus === "offline-buffered" || syncStatus === "error" ? pendingSyncCount : 0}
-        compactLockdown={compactLockdown}
-        isFullscreen={isFullscreen}
-        enforceFullscreen={enforceFullscreen}
-        tabSwitches={proctoring?.detectTabSwitch !== false ? tabSwitches : 0}
-        maxTabSwitches={maxTabSwitches}
-        submitDisabled={(isSequentialActive && !isLastQuestion) || (isSectionLockActive && Boolean(activeSection))}
-        onToggleSidebar={toggleQuestionSidebar}
-        onPreviousQuestion={compactLockdown ? handlePreviousQuestion : undefined}
-        onNextQuestion={compactLockdown ? handleSaveAndNext : undefined}
-        previousQuestionDisabled={isNavigating || isSequentialActive || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
-        nextQuestionDisabled={isNavigating || isLastQuestion}
-        onToggleFullscreen={toggleFullscreen}
-        onSubmit={openSubmitModal}
-      />
+      <SafeExamBrowser
+        isEnabled={!isSubmitting}
+        requireFullscreen={proctoring?.enforceFullscreen !== false && !isLockdownClient()}
+        detectTabSwitch={proctoring?.detectTabSwitch !== false}
+        blockCopyPaste={proctoring?.blockCopyPaste !== false}
+        monitorViolations={loadedAssessmentId === id}
+        autoSubmitOnViolation={proctoring?.mode !== 'partial_proctored' && proctoring?.autoSubmitOnViolation !== false}
+        onFullscreenEntered={beginAssessmentAfterFullscreen}
+        maxWarnings={proctoring?.maxTabSwitches ?? maxTabSwitches}
+        onTerminate={() => submitExam(true)}
+        onViolation={recordViolation}
+        activeMediaStream={mediaStream}
+        requireCamera={mediaRequirements.requireCamera}
+        requireMicrophone={mediaRequirements.requireMicrophone}
+        isExamSubmitted={isExamSubmitted}
+        assessmentId={id}
+        candidateId={resolvedCandidateId}
+        candidateIdentifier={resolvedCandidateIdentifier}
+        attestationSessionId={attestedSessionId}
+        enableForensicWatermark={enableForensicWatermark}
+        reconnectMedia={reconnectMedia}
+      >
+        <div ref={examPageRef} data-assessment-page-capture className={`h-dvh overflow-hidden bg-background text-foreground font-sans flex flex-col relative [touch-action:pan-x_pan-y_pinch-zoom] ${proctoring?.blockCopyPaste !== false ? "select-none" : ""}`}>
+          <AssessmentTakeHeader
+            questionNumber={currentIndex + 1}
+            totalQuestionCount={totalQuestionCount}
+            assessmentCode={assessmentCode}
+            topic={currentQ.topic}
+            subtopic={currentQ.subtopic}
+            isLockdownActive={isLockdownActive}
+            showPenalty={proctoring?.mode === "partial_proctored" || (proctoring?.violationPenaltyMarks ?? 0) > 0 || totalPenaltyMarks > 0}
+            totalPenaltyMarks={totalPenaltyMarks}
+            violationCount={violations.length}
+            timeRemaining={formatTime(timeLeftSeconds)}
+            isTimeCritical={isTimeCritical}
+            questionTimeRemaining={isSequentialActive && questionTimeLimitSeconds > 0 ? formatTime(questionTimeLeftSeconds) : undefined}
+            isQuestionTimeCritical={questionTimeLeftSeconds <= 10}
+            syncStatus={syncStatus}
+            pendingSyncCount={syncStatus === "offline-buffered" || syncStatus === "error" ? pendingSyncCount : 0}
+            compactLockdown={compactLockdown}
+            isFullscreen={isFullscreen}
+            enforceFullscreen={enforceFullscreen}
+            tabSwitches={proctoring?.detectTabSwitch !== false ? tabSwitches : 0}
+            maxTabSwitches={maxTabSwitches}
+            submitDisabled={(isSequentialActive && !isLastQuestion) || (isSectionLockActive && Boolean(activeSection))}
+            onToggleSidebar={toggleQuestionSidebar}
+            onPreviousQuestion={compactLockdown ? handlePreviousQuestion : undefined}
+            onNextQuestion={compactLockdown ? handleSaveAndNext : undefined}
+            previousQuestionDisabled={isNavigating || isSequentialActive || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
+            nextQuestionDisabled={isNavigating || isLastQuestion}
+            onToggleFullscreen={toggleFullscreen}
+            onSubmit={openSubmitModal}
+          />
 
-      {/* Warning Toast Floating Notification */}
-      {submitError && (
-        <div
-          role="alert"
-          className="fixed bottom-8 left-1/2 z-[60] w-[min(92vw,38rem)] -translate-x-1/2 rounded-2xl border border-rose-300/80 bg-card/95 backdrop-blur-md p-4 text-sm text-foreground shadow-2xl animate-in slide-in-from-bottom-3 fade-in duration-200"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0" />
-              <p className="min-w-0 flex-1 text-xs sm:text-sm font-medium">{submitError}</p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  submissionRequestedRef.current = false;
-                  submitStartedRef.current = false;
-                  void submitExam(isAutoSubmitting);
-                }}
-                className="rounded-lg bg-primary hover:bg-primary/90 px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-colors shadow-xs"
-              >
-                Retry submission
-              </button>
-              <button
-                type="button"
-                aria-label="Dismiss alert"
-                onClick={() => setSubmitError(null)}
-                className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {warningToast && (
-        <div className="fixed top-20 right-6 z-50 animate-in slide-in-from-top-3 fade-in duration-200">
-          <div className="bg-card border border-rose-500/40 text-foreground px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-3 text-xs max-w-sm">
-            <div className="w-7 h-7 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
-              <ShieldAlert className="w-4 h-4" />
-            </div>
-            <div className="flex-1">
-              <div className="font-bold text-rose-400">Proctoring Notice</div>
-              <div className="text-[11px] text-muted-foreground">{warningToast.message}</div>
-            </div>
-            <button
-              onClick={() => setWarningToast(null)}
-              className="text-muted-foreground hover:text-foreground p-1"
+          {/* Warning Toast Floating Notification */}
+          {submitError && (
+            <div
+              role="alert"
+              className="fixed bottom-8 left-1/2 z-[60] w-[min(92vw,38rem)] -translate-x-1/2 rounded-2xl border border-rose-300/80 bg-card/95 backdrop-blur-md p-4 text-sm text-foreground shadow-2xl animate-in slide-in-from-bottom-3 fade-in duration-200"
             >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Exam workspace: question navigation stays separate from scrollable panes. */}
-      <div className="relative flex flex-1 min-h-0 overflow-hidden">
-        {mobileSidebarOpen && <button aria-label="Close question sidebar overlay" onClick={() => setMobileSidebarOpen(false)} className="absolute inset-0 z-30 bg-black/50 lg:hidden" />}
-        {!isSequentialActive && (
-        <aside id="assessment-question-sidebar" aria-label="Assessment question sidebar" className={`shrink-0 w-72 min-h-0 flex-col border-r border-border bg-card ${sidebarCollapsed ? "lg:hidden" : "lg:flex"} ${mobileSidebarOpen ? "absolute inset-y-0 left-0 z-40 flex shadow-2xl" : "hidden"}`}>
-          <div className="shrink-0 border-b border-border p-4 space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-foreground break-words">{assessmentTitle}</h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {answeredCount} of {totalQuestionCount} answered
-                  {!isSequentialActive && ` · ${reviewCount} for review`}
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0" />
+                  <p className="min-w-0 flex-1 text-xs sm:text-sm font-medium">{submitError}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      submissionRequestedRef.current = false;
+                      submitStartedRef.current = false;
+                      void submitExam(isAutoSubmitting);
+                    }}
+                    className="rounded-lg bg-primary hover:bg-primary/90 px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-colors shadow-xs"
+                  >
+                    Retry submission
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss alert"
+                    onClick={() => setSubmitError(null)}
+                    className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-              <button aria-label="Close question sidebar" onClick={() => { setSidebarCollapsed(true); setMobileSidebarOpen(false); }} className="p-1 rounded hover:bg-muted"><X className="size-4" /></button>
-            </div>
-            <div role="progressbar" aria-label="Assessment progress" aria-valuenow={answeredCount} aria-valuemin={0} aria-valuemax={totalQuestionCount} className="h-1.5 rounded-full bg-muted overflow-hidden"><div className="h-full bg-emerald-500 transition-all" style={{width: `${totalQuestionCount ? answeredCount / totalQuestionCount * 100 : 0}%`}} /></div>
-            <div className="flex gap-3 text-[10px] text-muted-foreground">
-              <span>● Answered</span>
-              {!isSequentialActive && <span className="text-amber-500">● Review</span>}
-              <span>○ Not answered</span>
-            </div>
-          </div>
-          {isSequentialActive && (
-            <div className="mx-3 my-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs space-y-1.5 shrink-0">
-              <div className="flex items-center justify-between text-amber-700 dark:text-amber-300 font-semibold text-[11px]">
-                <span className="flex items-center gap-1.5">
-                  <Lock className="size-3.5" /> Sequential Navigation
-                </span>
-                <span>Question {currentIndex + 1}/{totalQuestionCount}</span>
-              </div>
-              <p className="text-[10px] text-muted-foreground leading-tight">
-                Advance to unlock the next question. Previous questions cannot be revisited.
-              </p>
             </div>
           )}
-          <nav aria-label="Assessment questions" className="assessment-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-1">
-            {questions.map((q, index) => {
-              const prevQ = questions[index - 1];
-              const showSectionHeader = Boolean(
-                q.sectionTitle && (!prevQ || prevQ.sectionTitle !== q.sectionTitle)
-              );
-              const qSectionInfo = questionSectionMap.get(index);
-              const sectionStatus = qSectionInfo?.status || "unlocked";
-              const sectionGroup = qSectionInfo?.section;
-              const sectionHeaderStatus = isSequentialActive && sectionGroup
-                ? sectionGroup.questionIndices[sectionGroup.questionIndices.length - 1] < permittedQuestionIndex
-                  ? "completed"
-                  : sectionGroup.questionIndices[0] > permittedQuestionIndex
-                    ? "locked"
-                    : "active"
-                : sectionStatus;
-              const isQuestionLocked = isSequentialActive
-                ? index !== permittedQuestionIndex
-                : isSectionLockActive && sectionStatus !== "active";
-              const response = responses[q._id];
-              const review = !isSequentialActive && response?.status === "marked_for_review";
-              const current = index === currentIndex;
-              const coding = ["coding", "algorithmic", "dsa"].includes(q.questionType?.toLowerCase()) || (!q.options?.length && Boolean(q.starterCode || q.codeSnippet));
-              const answered = response?.status === "answered" && (
-                (compactLockdown && coding) || Boolean(response.selectedAnswers?.length)
-                || response.selectedAnswer >= 0 || Boolean(response.code?.trim())
-              );
-              const sectionQuestionsCount = q.sectionTitle
-                ? sectionCounts[q.sectionTitle] || 0
-                : 0;
-
-              return (
-                <Fragment key={q._id}>
-                  {showSectionHeader && (
-                    <div className="pt-3 pb-1 px-2.5 first:pt-1">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                        <span className="truncate flex items-center gap-1.5">
-                          {sectionHeaderStatus === "locked" && <Lock className="size-3 text-muted-foreground shrink-0" />}
-                          {sectionHeaderStatus === "completed" && <CheckCircle2 className="size-3 text-emerald-500 shrink-0" />}
-                          <span className="truncate">{q.sectionTitle}</span>
-                        </span>
-                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
-                          {isSequentialActive && (
-                            <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${
-                              sectionHeaderStatus === "completed"
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                                : sectionHeaderStatus === "active"
-                                ? "bg-primary/10 text-primary border border-primary/20"
-                                : "bg-muted text-muted-foreground border border-border"
-                            }`}>
-                              {sectionHeaderStatus === "completed" ? "Completed" : sectionHeaderStatus === "active" ? "In Progress" : "Locked"}
-                            </span>
-                          )}
-                          {sectionQuestionsCount > 0 && (
-                            <span className="text-[10px] font-normal text-muted-foreground/70">
-                              {sectionQuestionsCount} Qs
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="h-px bg-border/60 mt-1 mb-1.5" />
-                    </div>
-                  )}
-                  <button type="button" aria-current={current ? "step" : undefined}
-                    disabled={isQuestionLocked}
-                    aria-label={`Question ${index + 1}${current ? ", current" : ""}${answered ? ", answered" : ""}${review ? ", marked for review" : ""}${isQuestionLocked ? `, ${sectionStatus}` : ""}`}
-                    onClick={() => {
-                      if (isQuestionLocked) return;
-                      flushDraftToState();
-                      if (isSectionLockActive) {
-                        void navigateWithinActiveSection(index);
-                      } else {
-                        setCurrentIndex(index);
-                      }
-                      setMobileSidebarOpen(false);
-                    }}
-                    className={`flex w-full items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
-                      isQuestionLocked
-                        ? "opacity-50 cursor-not-allowed border-transparent bg-muted/20"
-                        : current
-                        ? "border-primary bg-primary/10 ring-1 ring-inset ring-primary/30"
-                        : "border-transparent hover:bg-muted/60"
-                    }`}>
-                    <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg border text-xs font-bold ${
-                      isQuestionLocked && sectionStatus === "locked"
-                        ? "border-border bg-muted/60 text-muted-foreground"
-                        : answered
-                        ? "border-emerald-500 bg-emerald-500 text-slate-950"
-                        : review
-                        ? "border-amber-500/50 bg-amber-500/15 text-amber-500"
-                        : "border-border bg-muted text-muted-foreground"
-                    }`}>
-                      {isQuestionLocked && sectionStatus === "locked" ? (
-                        <Lock className="size-3" />
-                      ) : answered ? (
-                        <Check className="size-4" />
-                      ) : (
-                        index + 1
-                      )}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium text-foreground" title={q.question}>
-                        {index + 1}. {q.question}
-                      </span>
-                      <span className="mt-1 block text-[10px] text-muted-foreground">
-                        {coding ? "Coding" : "MCQ"} · {
-                          isQuestionLocked
-                            ? sectionStatus === "completed" ? "Submitted" : "Locked"
-                            : review ? "Review" : answered ? "Answered" : response?.code?.trim() && !compactLockdown ? "Draft" : "Not answered"
-                        }
-                      </span>
-                    </span>
-                    {review && !isQuestionLocked && <Bookmark className="size-3 shrink-0 text-amber-500" />}
-                  </button>
-                </Fragment>
-              );
-            })}
-          </nav>
-        </aside>
-        )}
-        {(() => {
-          const isCodingQuestion = ["coding", "algorithmic", "dsa"].includes(currentQ.questionType?.toLowerCase()) || (!currentQ.options?.length && Boolean(currentQ.starterCode || currentQ.codeSnippet));
-          return <AssessmentReadingZoom>{readingScale => <main className={`relative flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-3 ${compactLockdown ? "pb-2" : "pb-24"}`}>
-            {(isSequentialActive || isSectionLockActive) && (
-              <div
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3"
-                aria-label="Sequential assessment progress"
-              >
-                <span className="text-sm font-semibold text-foreground">
-                  {isSectionLockActive && activeSection
-                    ? `${activeSection.title} · Question ${activeSection.questionIndices.indexOf(currentIndex) + 1} of ${activeSection.questionIndices.length}`
-                    : `Question ${currentIndex + 1} of ${totalQuestionCount}`}
-                </span>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <span>Attempted: <strong className="text-foreground">{attemptedQuestionCount}</strong></span>
-                  <span>Not attempted: <strong className="text-foreground">{unattemptedCount}</strong></span>
-                  <span className={isCurrentQuestionAttempted ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
-                    Current question: {isCurrentQuestionAttempted ? "Attempted" : "Not attempted"}
-                  </span>
+          {warningToast && (
+            <div className="fixed top-20 right-6 z-50 animate-in slide-in-from-top-3 fade-in duration-200">
+              <div className="bg-card border border-rose-500/40 text-foreground px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-3 text-xs max-w-sm">
+                <div className="w-7 h-7 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-4 h-4" />
                 </div>
+                <div className="flex-1">
+                  <div className="font-bold text-rose-400">Proctoring Notice</div>
+                  <div className="text-[11px] text-muted-foreground">{warningToast.message}</div>
+                </div>
+                <button
+                  onClick={() => setWarningToast(null)}
+                  className="text-muted-foreground hover:text-foreground p-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
-            )}
-            {isCodingQuestion ? (
-              <CodingEditor assessmentId={id} macLockdown={compactLockdown} readingScale={readingScale} key={currentQ._id} question={currentQ} savedResponse={responses[currentQ._id]} onDraftChange={handleCodingDraft} onSave={handleSaveCodingQuestion} onControlsChange={compactLockdown ? undefined : setCodingControls} blockCopyPaste={proctoring?.blockCopyPaste !== false} />
-            ) : (
-              <ResizableAssessmentPanels key={currentQ._id} className="rounded-2xl border border-border bg-card">
-                <section aria-label="Question statement" tabIndex={0} className="assessment-scroll flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5 space-y-6">
-                  <div style={{ zoom: readingScale }} className="space-y-6">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Statement</div>
-                  {/* Question Metadata Ribbon */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
-                    <div className="flex items-center gap-2">
-                      {!isSequentialActive && currentQ.sectionTitle && (
-                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-secondary text-secondary-foreground border border-border">
-                          {currentQ.sectionTitle}
-                        </span>
-                      )}
-                      <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase bg-primary/10 text-primary border border-primary/20">
-                        {currentQ.questionType === "multiple_choice" ? "Multiple Choice" : "Single Choice"}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-muted text-muted-foreground border border-border capitalize">
-                        {currentQ.difficulty}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-3 text-xs">
-                      <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-mono font-bold">
-                        <span>+{currentQ.marks || 1} mark</span>
-                      </div>
-                      {currentQ.negativeMarks > 0 && (
-                        <div className="flex items-center gap-1 text-rose-600 dark:text-rose-400 font-mono font-bold">
-                          <span>-{currentQ.negativeMarks} negative</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Question Text */}
-                  <div className="space-y-4">
-                    <h2 className="text-base sm:text-lg font-semibold text-foreground leading-relaxed whitespace-pre-wrap">
-                      {currentQ.question}
-                    </h2>
-
-                    {/* Code Snippet Box (If present in question) */}
-                    {currentQ.codeSnippet && (
-                      <CodeSnippet code={currentQ.codeSnippet} language={currentQ.language || "text"} />
-                    )}
-                  </div>
-
-                  </div>
-                </section>
-                <section aria-label="Answer options" tabIndex={0} className="assessment-scroll flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5 space-y-5">
-                  <div style={{ zoom: readingScale }} className="space-y-5">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold">
-                      {isMultiChoice ? "Choose all that apply" : "Choose your answer"}
-                    </h2>
-                    {isMultiChoice && (
-                      <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                        Multiple Choice
-                      </span>
-                    )}
-                  </div>
-                  {/* Options Selection (4 Cards) */}
-                  <div className="space-y-3 pt-2">
-                    {(currentQ.options ?? []).map((optionText, optIndex) => {
-                      const isSelected = isMultiChoice
-                        ? selectedAnswers.includes(optIndex)
-                        : selectedAnswer === optIndex;
-                      const letter = String.fromCharCode(65 + optIndex); // A, B, C, D
-
-                      return (
-                        <button
-                          key={optIndex}
-                          type="button"
-                          onClick={() => handleSelectOption(optIndex)}
-                          aria-pressed={isSelected}
-                          className={`w-full text-left p-4 sm:p-4 rounded-2xl border transition-all flex items-start gap-3.5 group relative ${
-                            isSelected
-                              ? "border-emerald-400 bg-emerald-500/15 ring-2 ring-emerald-400/35 shadow-[0_0_0_2px_rgba(52,211,153,0.22)]"
-                              : "border-border bg-card hover:bg-muted/40 hover:border-muted-foreground/30"
-                          }`}
-                        >
-                          {/* Option Indicator: square checkbox style for multi-choice, rounded pill for single-choice */}
-                          <div
-                            className={`w-7 h-7 flex items-center justify-center font-bold text-xs shrink-0 transition-colors ${
-                              isMultiChoice ? "rounded-lg" : "rounded-xl"
-                            } ${
-                              isSelected
-                                ? "bg-emerald-500 text-slate-950 shadow-sm ring-2 ring-emerald-300/50"
-                                : "bg-muted text-muted-foreground border border-border group-hover:border-primary/50 group-hover:text-foreground"
-                            }`}
-                          >
-                            {isSelected && isMultiChoice ? (
-                              <Check className="w-4 h-4 stroke-[3]" />
-                            ) : (
-                              letter
-                            )}
-                          </div>
-
-                          <div className="flex-1 text-[15px] sm:text-base font-medium text-foreground pt-0.5 leading-7">
-                            {optionText}
-                          </div>
-
-                          {/* Checkmark when chosen */}
-                          {isSelected && (
-                            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 self-center" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Keyboard shortcut hint */}
-                  <div className="text-[11px] text-muted-foreground text-right hidden sm:block">
-                    Tip: Press <kbd className="px-1.5 py-0.5 bg-muted rounded border border-border text-foreground font-mono">A</kbd> <kbd className="px-1.5 py-0.5 bg-muted rounded border border-border text-foreground font-mono">B</kbd> <kbd className="px-1.5 py-0.5 bg-muted rounded border border-border text-foreground font-mono">C</kbd> <kbd className="px-1.5 py-0.5 bg-muted rounded border border-border text-foreground font-mono">D</kbd> to select
-                  </div>
-                  </div>
-                </section>
-              </ResizableAssessmentPanels>
-            )}
-
-            {/* ───────────────────────────────────────────────────────────── */}
-            {/* Assessment actions */}
-            {/* ───────────────────────────────────────────────────────────── */}
-            <div className={compactLockdown
-              ? "z-20 shrink-0 rounded-lg border border-border bg-card"
-              : "fixed bottom-4 left-1/2 z-40 max-w-[calc(100vw-32px)] -translate-x-1/2"}
-            >
-              <nav
-                aria-label="Assessment navigation and actions"
-                className={compactLockdown
-                  ? "flex min-h-10 flex-wrap items-center gap-1.5 px-2 py-1"
-                  : "flex items-center gap-2 rounded-2xl border border-border bg-card/95 px-3 py-2 shadow-2xl ring-1 ring-black/5 backdrop-blur-xl sm:gap-3 sm:px-4 sm:py-2.5 dark:bg-card/90 dark:ring-white/10"}
-              >
-                {/* Coding execution actions (Run Code, Submit Solution, Saved indicator) */}
-                {!compactLockdown && isCodingQuestion && codingControls && (
-                  <>
-                    <div className="hidden md:flex items-center gap-1.5 px-2 text-[11px] font-semibold">
-                      {codingControls.isSaved ? (
-                        <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                          <Check className="w-3.5 h-3.5" /> Solution Saved
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground flex items-center gap-1">
-                          Draft
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Run Code */}
-                    <button
-                      type="button"
-                      aria-label="Run Code"
-                      onClick={codingControls.runTest}
-                      disabled={codingControls.isRunning || codingControls.isSubmitting || codingControls.runCooldown > 0}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-bold text-foreground shadow-xs transition-all hover:bg-muted disabled:opacity-50 cursor-pointer sm:px-4"
-                    >
-                      {codingControls.isRunning ? (
-                        <Spinner className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 fill-amber-600 dark:fill-amber-400" />
-                      )}
-                      <span>{codingControls.runCooldown > 0 ? `Run Code (${codingControls.runCooldown}s)` : "Run Code"}</span>
-                    </button>
-
-                    {/* Submit Solution */}
-                    <button
-                      type="button"
-                      aria-label="Submit Solution"
-                      onClick={codingControls.submitSolution}
-                      disabled={codingControls.isSubmitting || codingControls.submitCooldown > 0}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-md shadow-primary/20 transition-all hover:bg-primary/90 disabled:opacity-50 cursor-pointer sm:px-5"
-                    >
-                      {codingControls.isSubmitting ? (
-                        <Spinner className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      )}
-                      <span>{codingControls.submitCooldown > 0 ? `Submit Solution (${codingControls.submitCooldown}s)` : "Submit Solution"}</span>
-                    </button>
-
-                    <div className="h-5 w-px bg-border my-auto" />
-                  </>
-                )}
-
-                {/* MCQ Clear option */}
-                {!isCodingQuestion && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleClearSelection}
-                      disabled={isMultiChoice ? selectedAnswers.length === 0 : selectedAnswer < 0}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                      title="Clear current answer choice"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" /> Clear
-                    </button>
-                    <div className="h-5 w-px bg-border my-auto" />
-                  </>
-                )}
-
-                {compactLockdown && <LockdownSaveStatus syncStatus={syncStatus} />}
-
-                {!isSequentialActive && (
-                  <button
-                    type="button"
-                    onClick={handleMarkForReview}
-                    aria-label={compactLockdown ? (currentResponse?.status === "marked_for_review" ? "Remove review flag" : "Mark for later review") : undefined}
-                    className={compactLockdown
-                      ? `grid size-8 place-items-center rounded-md hover:bg-muted ${currentResponse?.status === "marked_for_review" ? "text-amber-500" : "text-muted-foreground"}`
-                      : "inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs font-semibold text-amber-600 transition-colors hover:bg-amber-500/10 cursor-pointer dark:text-amber-400"}
-                    title={currentResponse?.status === "marked_for_review" ? "Remove review flag" : "Mark for later review"}
-                  >
-                    <Bookmark className="w-3.5 h-3.5" />
-                    {!compactLockdown && <span>{currentResponse?.status === "marked_for_review" ? "Unreview" : isCodingQuestion ? "Review later" : "Review"}</span>}
-                  </button>
-                )}
-
-                {/* Previous question */}
-                {!compactLockdown && (
-                  <button type="button" onClick={handlePreviousQuestion}
-                    disabled={isSequentialActive || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer sm:px-4"
-                  >
-                    <ChevronLeft className="size-4" /> <span>Previous</span>
-                  </button>
-                )}
-
-                {/* Advance one question or submit the final assessment. */}
-                {isLastQuestion ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isSectionLockActive) setShowSectionSubmitModal(true);
-                      else setShowSubmitModal(true);
-                    }}
-                    className={compactLockdown
-                      ? "inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium hover:bg-muted"
-                      : "inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-md shadow-primary/20 transition-all hover:bg-primary/90 cursor-pointer sm:px-5"}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>
-                      {isSectionLockActive && activeSection
-                        ? "Submit Section"
-                        : isSequentialActive || isSectionLockActive
-                          ? "Submit Assessment"
-                          : "Review answers"}
-                    </span>
-                  </button>
-                ) : !compactLockdown && (
-                  <button
-                    type="button"
-                    onClick={handleSaveAndNext}
-                    disabled={isNavigating}
-                    className="inline-flex items-center gap-1 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-sm shadow-primary/20 transition-all hover:bg-primary/90 disabled:opacity-60 disabled:cursor-wait cursor-pointer sm:px-5"
-                  >
-                    <span>{isNavigating ? "Loading…" : "Next question"}</span>
-                    <ChevronRight className="size-4" />
-                  </button>
-                )}
-              </nav>
             </div>
-          </main>}</AssessmentReadingZoom>;
-        })()}
-      </div>
+          )}
 
-      {mediaRequirements.requireCamera && <FloatingAssessmentMonitor minimized={isPipMinimized}>
-          {/* Live Proctoring Camera & Mic PIP Card */}
-          <div className="bg-card border border-border rounded-xl p-3 shadow-sm space-y-2 relative overflow-hidden">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full bg-emerald-500 ${compactLockdown ? "" : "animate-pulse"}`} />
-                <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                  Proctoring Monitor
-                </span>
-              </div>
-              <button
-                onClick={() => setIsPipMinimized(!isPipMinimized)}
-                className="text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 rounded border border-border"
-              >
-                {isPipMinimized ? "Show Feed" : "Collapse"}
-              </button>
-            </div>
-            <div className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-[10px] ${faceWarningCount ? "border-amber-500/30 bg-amber-500/5 text-amber-700" : "border-emerald-500/20 bg-emerald-500/5 text-emerald-700"}`}>
-              <span className="min-w-0 truncate">Face check: {faceMonitorStatus}</span>
-              <span className="shrink-0 font-semibold">{faceWarningCount}/5 warnings</span>
-            </div>
-
-            <div role="status" className={`rounded-lg border px-2 py-1.5 text-xs ${faceWarningCount > 0 ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300" : "border-border bg-muted/30 text-muted-foreground"}`}>
-              <div className="flex items-center justify-between gap-2 font-semibold">
-                <span>Face verification warnings</span>
-                <span className="font-mono">{faceWarningCount} / {MAX_FACE_WARNINGS}</span>
-              </div>
-              <p className="mt-1 text-[10px] leading-relaxed">Warning 5 ends and submits your test.</p>
-            </div>
-
-            {!isPipMinimized && (
-              <div className="space-y-2.5">
-                <div className="relative aspect-video bg-black/60 rounded-xl overflow-hidden border border-border/80 flex items-center justify-center">
-                  <video
-                    ref={attachVideo}
-                    autoPlay
-                    playsInline
-                    muted
-                    className="w-full h-full object-cover mirror"
-                    style={{ transform: "scaleX(-1)" }}
-                  />
-
-                  {(!cameraActive || cameraError) && (
-                    <div className="absolute inset-0 bg-card/90 flex flex-col items-center justify-center p-3 text-center space-y-2">
-                      <Camera className="w-6 h-6 text-muted-foreground" />
-                      <p className="text-[11px] text-muted-foreground leading-tight">
-                        {cameraError || "Waiting for camera authorization..."}
+          {/* Exam workspace: question navigation stays separate from scrollable panes. */}
+          <div className="relative flex flex-1 min-h-0 overflow-hidden">
+            {mobileSidebarOpen && <button aria-label="Close question sidebar overlay" onClick={() => setMobileSidebarOpen(false)} className="absolute inset-0 z-30 bg-black/50 lg:hidden" />}
+            {!isSequentialActive && (
+              <aside id="assessment-question-sidebar" aria-label="Assessment question sidebar" className={`shrink-0 w-72 min-h-0 flex-col border-r border-border bg-card ${sidebarCollapsed ? "lg:hidden" : "lg:flex"} ${mobileSidebarOpen ? "absolute inset-y-0 left-0 z-40 flex shadow-2xl" : "hidden"}`}>
+                <div className="shrink-0 border-b border-border p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-foreground break-words">{assessmentTitle}</h2>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {answeredCount} of {totalQuestionCount} answered
+                        {!isSequentialActive && ` · ${reviewCount} for review`}
                       </p>
                     </div>
-                  )}
-
-                  {/* Status Overlay Badges */}
-                  <div className="absolute top-2 left-2 flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md text-[10px] font-mono font-bold text-white border border-white/10">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> REC
+                    <button aria-label="Close question sidebar" onClick={() => { setSidebarCollapsed(true); setMobileSidebarOpen(false); }} className="p-1 rounded hover:bg-muted"><X className="size-4" /></button>
+                  </div>
+                  <div role="progressbar" aria-label="Assessment progress" aria-valuenow={answeredCount} aria-valuemin={0} aria-valuemax={totalQuestionCount} className="h-1.5 rounded-full bg-muted overflow-hidden"><div className="h-full bg-emerald-500 transition-all" style={{ width: `${totalQuestionCount ? answeredCount / totalQuestionCount * 100 : 0}%` }} /></div>
+                  <div className="flex gap-3 text-[10px] text-muted-foreground">
+                    <span>● Answered</span>
+                    {!isSequentialActive && <span className="text-amber-500">● Review</span>}
+                    <span>○ Not answered</span>
                   </div>
                 </div>
+                {isSequentialActive && (
+                  <div className="mx-3 my-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs space-y-1.5 shrink-0">
+                    <div className="flex items-center justify-between text-amber-700 dark:text-amber-300 font-semibold text-[11px]">
+                      <span className="flex items-center gap-1.5">
+                        <Lock className="size-3.5" /> Sequential Navigation
+                      </span>
+                      <span>Question {currentIndex + 1}/{totalQuestionCount}</span>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground leading-tight">
+                      Advance to unlock the next question. Previous questions cannot be revisited.
+                    </p>
+                  </div>
+                )}
+                <nav aria-label="Assessment questions" className="assessment-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-1">
+                  {questions.map((q, index) => {
+                    const prevQ = questions[index - 1];
+                    const showSectionHeader = Boolean(
+                      q.sectionTitle && (!prevQ || prevQ.sectionTitle !== q.sectionTitle)
+                    );
+                    const qSectionInfo = questionSectionMap.get(index);
+                    const sectionStatus = qSectionInfo?.status || "unlocked";
+                    const sectionGroup = qSectionInfo?.section;
+                    const sectionHeaderStatus = isSequentialActive && sectionGroup
+                      ? sectionGroup.questionIndices[sectionGroup.questionIndices.length - 1] < permittedQuestionIndex
+                        ? "completed"
+                        : sectionGroup.questionIndices[0] > permittedQuestionIndex
+                          ? "locked"
+                          : "active"
+                      : sectionStatus;
+                    const isQuestionLocked = isSequentialActive
+                      ? index !== permittedQuestionIndex
+                      : isSectionLockActive && sectionStatus !== "active";
+                    const response = responses[q._id];
+                    const review = !isSequentialActive && response?.status === "marked_for_review";
+                    const current = index === currentIndex;
+                    const coding = ["coding", "algorithmic", "dsa"].includes(q.questionType?.toLowerCase()) || (!q.options?.length && Boolean(q.starterCode || q.codeSnippet));
+                    const answered = response?.status === "answered" && (
+                      (compactLockdown && coding) || Boolean(response.selectedAnswers?.length)
+                      || response.selectedAnswer >= 0 || Boolean(response.code?.trim())
+                    );
+                    const sectionQuestionsCount = q.sectionTitle
+                      ? sectionCounts[q.sectionTitle] || 0
+                      : 0;
 
-                {/* Mic & Audio Sensitivity Indicator */}
-                <div className="flex items-center justify-between gap-2 p-2 bg-muted/30 border border-border rounded-xl text-[11px]">
-                  <div className="flex items-center gap-1.5 text-muted-foreground">
-                    {micActive ? (
-                      <Mic className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <MicOff className="w-3.5 h-3.5 text-rose-400" />
+                    return (
+                      <Fragment key={q._id}>
+                        {showSectionHeader && (
+                          <div className="pt-3 pb-1 px-2.5 first:pt-1">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                              <span className="truncate flex items-center gap-1.5">
+                                {sectionHeaderStatus === "locked" && <Lock className="size-3 text-muted-foreground shrink-0" />}
+                                {sectionHeaderStatus === "completed" && <CheckCircle2 className="size-3 text-emerald-500 shrink-0" />}
+                                <span className="truncate">{q.sectionTitle}</span>
+                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                                {isSequentialActive && (
+                                  <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${sectionHeaderStatus === "completed"
+                                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                                    : sectionHeaderStatus === "active"
+                                      ? "bg-primary/10 text-primary border border-primary/20"
+                                      : "bg-muted text-muted-foreground border border-border"
+                                    }`}>
+                                    {sectionHeaderStatus === "completed" ? "Completed" : sectionHeaderStatus === "active" ? "In Progress" : "Locked"}
+                                  </span>
+                                )}
+                                {sectionQuestionsCount > 0 && (
+                                  <span className="text-[10px] font-normal text-muted-foreground/70">
+                                    {sectionQuestionsCount} Qs
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="h-px bg-border/60 mt-1 mb-1.5" />
+                          </div>
+                        )}
+                        <button type="button" aria-current={current ? "step" : undefined}
+                          disabled={isQuestionLocked}
+                          aria-label={`Question ${index + 1}${current ? ", current" : ""}${answered ? ", answered" : ""}${review ? ", marked for review" : ""}${isQuestionLocked ? `, ${sectionStatus}` : ""}`}
+                          onClick={() => {
+                            if (isQuestionLocked) return;
+                            flushDraftToState();
+                            if (isSectionLockActive) {
+                              void navigateWithinActiveSection(index);
+                            } else {
+                              setCurrentIndex(index);
+                            }
+                            setMobileSidebarOpen(false);
+                          }}
+                          className={`flex w-full items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${isQuestionLocked
+                            ? "opacity-50 cursor-not-allowed border-transparent bg-muted/20"
+                            : current
+                              ? "border-primary bg-primary/10 ring-1 ring-inset ring-primary/30"
+                              : "border-transparent hover:bg-muted/60"
+                            }`}>
+                          <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg border text-xs font-bold ${isQuestionLocked && sectionStatus === "locked"
+                            ? "border-border bg-muted/60 text-muted-foreground"
+                            : answered
+                              ? "border-emerald-500 bg-emerald-500 text-slate-950"
+                              : review
+                                ? "border-amber-500/50 bg-amber-500/15 text-amber-500"
+                                : "border-border bg-muted text-muted-foreground"
+                            }`}>
+                            {isQuestionLocked && sectionStatus === "locked" ? (
+                              <Lock className="size-3" />
+                            ) : answered ? (
+                              <Check className="size-4" />
+                            ) : (
+                              index + 1
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-medium text-foreground" title={q.question}>
+                              {index + 1}. {q.question}
+                            </span>
+                            <span className="mt-1 block text-[10px] text-muted-foreground">
+                              {coding ? "Coding" : "MCQ"} · {
+                                isQuestionLocked
+                                  ? sectionStatus === "completed" ? "Submitted" : "Locked"
+                                  : review ? "Review" : answered ? "Answered" : response?.code?.trim() && !compactLockdown ? "Draft" : "Not answered"
+                              }
+                            </span>
+                          </span>
+                          {review && !isQuestionLocked && <Bookmark className="size-3 shrink-0 text-amber-500" />}
+                        </button>
+                      </Fragment>
+                    );
+                  })}
+                </nav>
+              </aside>
+            )}
+            {(() => {
+              const isCodingQuestion = ["coding", "algorithmic", "dsa"].includes(currentQ.questionType?.toLowerCase()) || (!currentQ.options?.length && Boolean(currentQ.starterCode || currentQ.codeSnippet));
+              return <AssessmentReadingZoom>{readingScale => <main className={`relative flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-3 ${compactLockdown ? "pb-2" : "pb-24"}`}>
+                {(isSequentialActive || isSectionLockActive) && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3"
+                    aria-label="Sequential assessment progress"
+                  >
+                    <span className="text-sm font-semibold text-foreground">
+                      {isSectionLockActive && activeSection
+                        ? `${activeSection.title} · Question ${activeSection.questionIndices.indexOf(currentIndex) + 1} of ${activeSection.questionIndices.length}`
+                        : `Question ${currentIndex + 1} of ${totalQuestionCount}`}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <span>Attempted: <strong className="text-foreground">{attemptedQuestionCount}</strong></span>
+                      <span>Not attempted: <strong className="text-foreground">{unattemptedCount}</strong></span>
+                      <span className={isCurrentQuestionAttempted ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
+                        Current question: {isCurrentQuestionAttempted ? "Attempted" : "Not attempted"}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {isCodingQuestion ? (
+                  <CodingEditor assessmentId={id} macLockdown={compactLockdown} readingScale={readingScale} key={currentQ._id} question={currentQ} savedResponse={responses[currentQ._id]} onDraftChange={handleCodingDraft} onSave={handleSaveCodingQuestion} onControlsChange={compactLockdown ? undefined : setCodingControls} blockCopyPaste={proctoring?.blockCopyPaste !== false} />
+                ) : (
+                  <ResizableAssessmentPanels key={currentQ._id} className="rounded-2xl border border-border bg-card">
+                    <section aria-label="Question statement" tabIndex={0} className="assessment-scroll flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5 space-y-6">
+                      <div style={{ zoom: readingScale }} className="space-y-6">
+                        <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Statement</div>
+                        {/* Question Metadata Ribbon */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
+                          <div className="flex items-center gap-2">
+                            {!isSequentialActive && currentQ.sectionTitle && (
+                              <span className="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-secondary text-secondary-foreground border border-border">
+                                {currentQ.sectionTitle}
+                              </span>
+                            )}
+                            <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase bg-primary/10 text-primary border border-primary/20">
+                              {currentQ.questionType === "multiple_choice" ? "Multiple Choice" : "Single Choice"}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-muted text-muted-foreground border border-border capitalize">
+                              {currentQ.difficulty}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 text-xs">
+                            <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-mono font-bold">
+                              <span>+{currentQ.marks || 1} mark</span>
+                            </div>
+                            {currentQ.negativeMarks > 0 && (
+                              <div className="flex items-center gap-1 text-rose-600 dark:text-rose-400 font-mono font-bold">
+                                <span>-{currentQ.negativeMarks} negative</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Question Text */}
+                        <div className="space-y-4">
+                          <h2 className="text-base sm:text-lg font-semibold text-foreground leading-relaxed whitespace-pre-wrap">
+                            {currentQ.question}
+                          </h2>
+
+                          {/* Code Snippet Box (If present in question) */}
+                          {currentQ.codeSnippet && (
+                            <CodeSnippet code={currentQ.codeSnippet} language={currentQ.language || "text"} />
+                          )}
+                        </div>
+
+                      </div>
+                    </section>
+                    <section aria-label="Answer options" tabIndex={0} className="assessment-scroll flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5 space-y-5">
+                      <div style={{ zoom: readingScale }} className="space-y-5">
+                        <div className="flex items-center justify-between">
+                          <h2 className="text-sm font-semibold">
+                            {isMultiChoice ? "Choose all that apply" : "Choose your answer"}
+                          </h2>
+                          {isMultiChoice && (
+                            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
+                              Multiple Choice
+                            </span>
+                          )}
+                        </div>
+                        {/* Options Selection (4 Cards) */}
+                        <div className="space-y-3 pt-2">
+                          {(currentQ.options ?? []).map((optionText, optIndex) => {
+                            const isSelected = isMultiChoice
+                              ? selectedAnswers.includes(optIndex)
+                              : selectedAnswer === optIndex;
+                            const letter = String.fromCharCode(65 + optIndex); // A, B, C, D
+
+                            return (
+                              <button
+                                key={optIndex}
+                                type="button"
+                                onClick={() => handleSelectOption(optIndex)}
+                                aria-pressed={isSelected}
+                                className={`w-full text-left p-4 sm:p-4 rounded-2xl border transition-all flex items-start gap-3.5 group relative ${isSelected
+                                  ? "border-emerald-400 bg-emerald-500/15 ring-2 ring-emerald-400/35 shadow-[0_0_0_2px_rgba(52,211,153,0.22)]"
+                                  : "border-border bg-card hover:bg-muted/40 hover:border-muted-foreground/30"
+                                  }`}
+                              >
+                                {/* Option Indicator: square checkbox style for multi-choice, rounded pill for single-choice */}
+                                <div
+                                  className={`w-7 h-7 flex items-center justify-center font-bold text-xs shrink-0 transition-colors ${isMultiChoice ? "rounded-lg" : "rounded-xl"
+                                    } ${isSelected
+                                      ? "bg-emerald-500 text-slate-950 shadow-sm ring-2 ring-emerald-300/50"
+                                      : "bg-muted text-muted-foreground border border-border group-hover:border-primary/50 group-hover:text-foreground"
+                                    }`}
+                                >
+                                  {isSelected && isMultiChoice ? (
+                                    <Check className="w-4 h-4 stroke-[3]" />
+                                  ) : (
+                                    letter
+                                  )}
+                                </div>
+
+                                <div className="flex-1 text-[15px] sm:text-base font-medium text-foreground pt-0.5 leading-7">
+                                  {optionText}
+                                </div>
+
+                                {/* Checkmark when chosen */}
+                                {isSelected && (
+                                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 self-center" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Keyboard shortcut hint */}
+                        <div className="text-[11px] text-muted-foreground text-right hidden sm:block">
+                          Tip: Press <kbd className="px-1.5 py-0.5 bg-muted rounded border border-border text-foreground font-mono">A</kbd> <kbd className="px-1.5 py-0.5 bg-muted rounded border border-border text-foreground font-mono">B</kbd> <kbd className="px-1.5 py-0.5 bg-muted rounded border border-border text-foreground font-mono">C</kbd> <kbd className="px-1.5 py-0.5 bg-muted rounded border border-border text-foreground font-mono">D</kbd> to select
+                        </div>
+                      </div>
+                    </section>
+                  </ResizableAssessmentPanels>
+                )}
+
+                {/* ───────────────────────────────────────────────────────────── */}
+                {/* Assessment actions */}
+                {/* ───────────────────────────────────────────────────────────── */}
+                <div className={compactLockdown
+                  ? "z-20 shrink-0 rounded-lg border border-border bg-card"
+                  : "fixed bottom-4 left-1/2 z-40 max-w-[calc(100vw-32px)] -translate-x-1/2"}
+                >
+                  <nav
+                    aria-label="Assessment navigation and actions"
+                    className={compactLockdown
+                      ? "flex min-h-10 flex-wrap items-center gap-1.5 px-2 py-1"
+                      : "flex items-center gap-2 rounded-2xl border border-border bg-card/95 px-3 py-2 shadow-2xl ring-1 ring-black/5 backdrop-blur-xl sm:gap-3 sm:px-4 sm:py-2.5 dark:bg-card/90 dark:ring-white/10"}
+                  >
+                    {/* Coding execution actions (Run Code, Submit Solution, Saved indicator) */}
+                    {!compactLockdown && isCodingQuestion && codingControls && (
+                      <>
+                        <div className="hidden md:flex items-center gap-1.5 px-2 text-[11px] font-semibold">
+                          {codingControls.isSaved ? (
+                            <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                              <Check className="w-3.5 h-3.5" /> Solution Saved
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground flex items-center gap-1">
+                              Draft
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Run Code */}
+                        <button
+                          type="button"
+                          aria-label="Run Code"
+                          onClick={codingControls.runTest}
+                          disabled={codingControls.isRunning || codingControls.isSubmitting || codingControls.runCooldown > 0}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-bold text-foreground shadow-xs transition-all hover:bg-muted disabled:opacity-50 cursor-pointer sm:px-4"
+                        >
+                          {codingControls.isRunning ? (
+                            <Spinner className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 fill-amber-600 dark:fill-amber-400" />
+                          )}
+                          <span>{codingControls.runCooldown > 0 ? `Run Code (${codingControls.runCooldown}s)` : "Run Code"}</span>
+                        </button>
+
+                        {/* Submit Solution */}
+                        <button
+                          type="button"
+                          aria-label="Submit Solution"
+                          onClick={codingControls.submitSolution}
+                          disabled={codingControls.isSubmitting || codingControls.submitCooldown > 0}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-md shadow-primary/20 transition-all hover:bg-primary/90 disabled:opacity-50 cursor-pointer sm:px-5"
+                        >
+                          {codingControls.isSubmitting ? (
+                            <Spinner className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{codingControls.submitCooldown > 0 ? `Submit Solution (${codingControls.submitCooldown}s)` : "Submit Solution"}</span>
+                        </button>
+
+                        <div className="h-5 w-px bg-border my-auto" />
+                      </>
                     )}
-                    <span>Mic Level</span>
+
+                    {/* MCQ Clear option */}
+                    {!isCodingQuestion && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleClearSelection}
+                          disabled={isMultiChoice ? selectedAnswers.length === 0 : selectedAnswer < 0}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                          title="Clear current answer choice"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> Clear
+                        </button>
+                        <div className="h-5 w-px bg-border my-auto" />
+                      </>
+                    )}
+
+                    {compactLockdown && <LockdownSaveStatus syncStatus={syncStatus} />}
+
+                    {!isSequentialActive && (
+                      <button
+                        type="button"
+                        onClick={handleMarkForReview}
+                        aria-label={compactLockdown ? (currentResponse?.status === "marked_for_review" ? "Remove review flag" : "Mark for later review") : undefined}
+                        className={compactLockdown
+                          ? `grid size-8 place-items-center rounded-md hover:bg-muted ${currentResponse?.status === "marked_for_review" ? "text-amber-500" : "text-muted-foreground"}`
+                          : "inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs font-semibold text-amber-600 transition-colors hover:bg-amber-500/10 cursor-pointer dark:text-amber-400"}
+                        title={currentResponse?.status === "marked_for_review" ? "Remove review flag" : "Mark for later review"}
+                      >
+                        <Bookmark className="w-3.5 h-3.5" />
+                        {!compactLockdown && <span>{currentResponse?.status === "marked_for_review" ? "Unreview" : isCodingQuestion ? "Review later" : "Review"}</span>}
+                      </button>
+                    )}
+
+                    {/* Previous question */}
+                    {!compactLockdown && (
+                      <button type="button" onClick={handlePreviousQuestion}
+                        disabled={isSequentialActive || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer sm:px-4"
+                      >
+                        <ChevronLeft className="size-4" /> <span>Previous</span>
+                      </button>
+                    )}
+
+                    {/* Advance one question or submit the final assessment. */}
+                    {isLastQuestion ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isSectionLockActive) setShowSectionSubmitModal(true);
+                          else setShowSubmitModal(true);
+                        }}
+                        className={compactLockdown
+                          ? "inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium hover:bg-muted"
+                          : "inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-md shadow-primary/20 transition-all hover:bg-primary/90 cursor-pointer sm:px-5"}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {isSectionLockActive && activeSection
+                            ? "Submit Section"
+                            : isSequentialActive || isSectionLockActive
+                              ? "Submit Assessment"
+                              : "Review answers"}
+                        </span>
+                      </button>
+                    ) : !compactLockdown && (
+                      <button
+                        type="button"
+                        onClick={handleSaveAndNext}
+                        disabled={isNavigating}
+                        className="inline-flex items-center gap-1 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-sm shadow-primary/20 transition-all hover:bg-primary/90 disabled:opacity-60 disabled:cursor-wait cursor-pointer sm:px-5"
+                      >
+                        <span>{isNavigating ? "Loading…" : "Next question"}</span>
+                        <ChevronRight className="size-4" />
+                      </button>
+                    )}
+                  </nav>
+                </div>
+              </main>}</AssessmentReadingZoom>;
+            })()}
+          </div>
+
+          {mediaRequirements.requireCamera && <FloatingAssessmentMonitor minimized={isPipMinimized}>
+            {/* Live Proctoring Camera & Mic PIP Card */}
+            <div className="bg-card border border-border rounded-xl p-3 shadow-sm space-y-2 relative overflow-hidden">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full bg-emerald-500 ${compactLockdown ? "" : "animate-pulse"}`} />
+                  <span className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    Proctoring Monitor
+                  </span>
+                </div>
+                <button
+                  onClick={() => setIsPipMinimized(!isPipMinimized)}
+                  className="text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 rounded border border-border"
+                >
+                  {isPipMinimized ? "Show Feed" : "Collapse"}
+                </button>
+              </div>
+              <div className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-[10px] ${faceWarningCount ? "border-amber-500/30 bg-amber-500/5 text-amber-700" : "border-emerald-500/20 bg-emerald-500/5 text-emerald-700"}`}>
+                <span className="min-w-0 truncate">Face check: {faceMonitorStatus}</span>
+                <span className="shrink-0 font-semibold">{faceWarningCount}/5 warnings</span>
+              </div>
+
+              <div role="status" className={`rounded-lg border px-2 py-1.5 text-xs ${faceWarningCount > 0 ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300" : "border-border bg-muted/30 text-muted-foreground"}`}>
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span>Face verification warnings</span>
+                  <span className="font-mono">{faceWarningCount} / {MAX_FACE_WARNINGS}</span>
+                </div>
+                <p className="mt-1 text-[10px] leading-relaxed">Warning 5 ends and submits your test.</p>
+              </div>
+
+              {!isPipMinimized && (
+                <div className="space-y-2.5">
+                  <div className="relative aspect-video bg-black/60 rounded-xl overflow-hidden border border-border/80 flex items-center justify-center">
+                    <video
+                      ref={attachVideo}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full h-full object-cover mirror"
+                      style={{ transform: "scaleX(-1)" }}
+                    />
+
+                    {(!cameraActive || cameraError) && (
+                      <div className="absolute inset-0 bg-card/90 flex flex-col items-center justify-center p-3 text-center space-y-2">
+                        <Camera className="w-6 h-6 text-muted-foreground" />
+                        <p className="text-[11px] text-muted-foreground leading-tight">
+                          {cameraError || "Waiting for camera authorization..."}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Status Overlay Badges */}
+                    <div className="absolute top-2 left-2 flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md text-[10px] font-mono font-bold text-white border border-white/10">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> REC
+                    </div>
                   </div>
 
-                  {/* Voice level meter */}
-                  <MicrophoneLevelIndicator
-                    subscribeAudioLevel={subscribeAudioLevel}
-                    fallbackLevel={audioLevel}
-                  />
-                </div>
+                  {/* Mic & Audio Sensitivity Indicator */}
+                  <div className="flex items-center justify-between gap-2 p-2 bg-muted/30 border border-border rounded-xl text-[11px]">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      {micActive ? (
+                        <Mic className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <MicOff className="w-3.5 h-3.5 text-rose-400" />
+                      )}
+                      <span>Mic Level</span>
+                    </div>
 
-                <div
-                  className={`flex items-center justify-between gap-2 p-2 border rounded-xl text-[11px] ${
-                    faceCount > 1
+                    {/* Voice level meter */}
+                    <MicrophoneLevelIndicator
+                      subscribeAudioLevel={subscribeAudioLevel}
+                      fallbackLevel={audioLevel}
+                    />
+                  </div>
+
+                  <div
+                    className={`flex items-center justify-between gap-2 p-2 border rounded-xl text-[11px] ${faceCount > 1
                       ? "bg-rose-500/10 border-rose-500/40 text-rose-400"
                       : "bg-muted/30 border-border text-muted-foreground"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        faceDetectionStatus === "active"
+                      }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`w-2 h-2 rounded-full ${faceDetectionStatus === "active"
                           ? faceCount > 1
                             ? (compactLockdown ? "bg-rose-400" : "bg-rose-400 animate-pulse")
                             : "bg-emerald-400"
                           : faceDetectionStatus === "initializing"
                             ? (compactLockdown ? "bg-amber-400" : "bg-amber-400 animate-pulse")
                             : "bg-zinc-400"
-                      }`}
-                    />
-                    <span>Face Check</span>
+                          }`}
+                      />
+                      <span>Face Check</span>
+                    </div>
+                    <span className="font-mono text-[10px] font-semibold">
+                      {faceDetectionStatus === "active"
+                        ? faceCount > 1
+                          ? `${faceCount} faces — warning`
+                          : faceCount === 1
+                            ? "1 face detected"
+                            : "Scanning"
+                        : faceDetectionStatus === "initializing"
+                          ? "Starting"
+                          : "Unavailable"}
+                    </span>
                   </div>
-                  <span className="font-mono text-[10px] font-semibold">
-                    {faceDetectionStatus === "active"
-                      ? faceCount > 1
-                        ? `${faceCount} faces — warning`
-                        : faceCount === 1
-                          ? "1 face detected"
-                          : "Scanning"
-                      : faceDetectionStatus === "initializing"
-                        ? "Starting"
-                        : "Unavailable"}
-                  </span>
+                </div>
+              )}
+            </div>
+          </FloatingAssessmentMonitor>}
+
+          {/* Section Submit Confirmation Modal */}
+          {showSectionSubmitModal && activeSection && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Submit & Lock Section ${activeSection.title}`}
+              className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+            >
+              <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-5 animate-in fade-in zoom-in-95 shadow-2xl">
+                <div className="flex items-center gap-3 text-amber-600 dark:text-amber-400">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-500">
+                    <Lock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold text-foreground">Submit & Lock Section?</h3>
+                    <p className="text-xs text-muted-foreground">{activeSection.title}</p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-xs text-amber-700 dark:text-amber-300 space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="size-4 shrink-0" /> Important: Section lock notice
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Once you submit this section, it will be <strong>permanently locked</strong>. You will advance to the next section and <strong>cannot return</strong> to change your answers in &ldquo;{activeSection.title}&rdquo;.
+                  </p>
+                </div>
+
+                <div className={`p-4 bg-muted/40 border border-border rounded-2xl grid gap-2 text-center text-xs font-mono ${isSequentialActive ? "grid-cols-2" : "grid-cols-3"}`}>
+                  <div className="space-y-0.5">
+                    <span className="text-[10px] text-muted-foreground uppercase font-bold">Answered</span>
+                    <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">{activeSectionStats.answered}</div>
+                  </div>
+                  {!isSequentialActive && <div className="space-y-0.5">
+                    <span className="text-[10px] text-muted-foreground uppercase font-bold">Review</span>
+                    <div className="text-xl font-bold text-amber-600 dark:text-amber-400">{activeSectionStats.review}</div>
+                  </div>}
+                  <div className="space-y-0.5">
+                    <span className="text-[10px] text-muted-foreground uppercase font-bold">Unattempted</span>
+                    <div className="text-xl font-bold text-muted-foreground">{activeSectionStats.unattempted}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSectionSubmitModal(false)}
+                    className="px-4 py-2.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-colors"
+                  >
+                    Return to Section
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCompleteCurrentSection}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-amber-600/20"
+                  >
+                    <Lock className="w-4 h-4" />
+                    Yes, Submit Section & Proceed
+                  </button>
                 </div>
               </div>
-            )}
-          </div>
-      </FloatingAssessmentMonitor>}
+            </div>
+          )}
 
-      {/* Section Submit Confirmation Modal */}
-      {showSectionSubmitModal && activeSection && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Submit & Lock Section ${activeSection.title}`}
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-        >
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-5 animate-in fade-in zoom-in-95 shadow-2xl">
-            <div className="flex items-center gap-3 text-amber-600 dark:text-amber-400">
-              <div className="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-500">
-                <Lock className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-foreground">Submit & Lock Section?</h3>
-                <p className="text-xs text-muted-foreground">{activeSection.title}</p>
+          {/* Confirmation Modal */}
+          {showSubmitModal && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Submit Assessment"
+              className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+            >
+              <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-5 animate-in fade-in zoom-in-95 shadow-2xl">
+                <div className="flex items-center gap-3 text-primary">
+                  <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+                    <Send className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold text-foreground">Submit Assessment?</h3>
+                    <p className="text-xs text-muted-foreground">Once submitted, your answers will be finalized for evaluation.</p>
+                  </div>
+                </div>
+
+                <div className={`p-4 bg-muted/40 border border-border rounded-2xl grid gap-2 text-center text-xs font-mono ${isSequentialActive ? "grid-cols-2" : "grid-cols-3"}`}>
+                  <div className="space-y-0.5">
+                    <span className="text-[10px] text-muted-foreground uppercase font-bold">Answered</span>
+                    <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">{answeredCount}</div>
+                  </div>
+                  {!isSequentialActive && <div className="space-y-0.5">
+                    <span className="text-[10px] text-muted-foreground uppercase font-bold">Review</span>
+                    <div className="text-xl font-bold text-amber-600 dark:text-amber-400">{reviewCount}</div>
+                  </div>}
+                  <div className="space-y-0.5">
+                    <span className="text-[10px] text-muted-foreground uppercase font-bold">Unattempted</span>
+                    <div className="text-xl font-bold text-muted-foreground">{unattemptedCount}</div>
+                  </div>
+                </div>
+
+                {violations.length > 0 && (
+                  <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span>Notice: {violations.length} proctoring event(s) logged and submitted with attempt.</span>
+                  </div>
+                )}
+
+                {!isSequentialActive && activeSectionIndex < sectionGroups.length - 1 && (
+                  <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-[11px] text-rose-600 dark:text-rose-400 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Warning: You have uncompleted sections remaining ({sectionGroups.length - 1 - activeSectionIndex} remaining). Submitting now will finalize your entire assessment.</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSubmitModal(false)}
+                    className="px-4 py-2.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-colors"
+                  >
+                    Return to Exam
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => submitExam(false)}
+                    className="inline-flex items-center gap-2 px-6 py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-bold rounded-xl transition-all shadow-md shadow-primary/20 disabled:opacity-50"
+                  >
+                    {isSubmitting ? <Spinner className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                    Yes, Submit Now
+                  </button>
+                </div>
               </div>
             </div>
+          )}
 
-            <div className="p-3.5 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-xs text-amber-700 dark:text-amber-300 space-y-1">
-              <div className="font-semibold flex items-center gap-1.5">
-                <AlertTriangle className="size-4 shrink-0" /> Important: Section lock notice
-              </div>
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Once you submit this section, it will be <strong>permanently locked</strong>. You will advance to the next section and <strong>cannot return</strong> to change your answers in &ldquo;{activeSection.title}&rdquo;.
-              </p>
-            </div>
+          {/* Proctoring Violation Warning Modal is integrated in security overlay */}
 
-            <div className={`p-4 bg-muted/40 border border-border rounded-2xl grid gap-2 text-center text-xs font-mono ${isSequentialActive ? "grid-cols-2" : "grid-cols-3"}`}>
-              <div className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground uppercase font-bold">Answered</span>
-                <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">{activeSectionStats.answered}</div>
-              </div>
-              {!isSequentialActive && <div className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground uppercase font-bold">Review</span>
-                <div className="text-xl font-bold text-amber-600 dark:text-amber-400">{activeSectionStats.review}</div>
-              </div>}
-              <div className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground uppercase font-bold">Unattempted</span>
-                <div className="text-xl font-bold text-muted-foreground">{activeSectionStats.unattempted}</div>
-              </div>
-            </div>
+          {/* Bottom Utility Dock for Native CodeSkill LockDown Client */}
+          {isLockdownClient() && (
+            <LockdownUtilityDock
+              assessmentId={id}
+              sessionId={attestedSessionId}
+              allowCalculators={allowCalculators}
+              allowScratchpad={allowScratchpad}
+              allowReferenceDoc={allowReferenceDoc}
+              referencePdfUrl={referencePdfUrl}
+              bottomInset={compactLockdown ? 58 : undefined}
+              showSyncStatus={!compactLockdown}
+              isSubmitted={isSubmitting || submissionRequestedRef.current}
+              onSafeReload={async () => {
+                if (compactLockdown) flushDraftToState();
+                await offlineAutosaveQueue.forceSyncNow(api);
+              }}
+              onTimerSync={(newEpoch, newServerNow) => {
+                setServerEndsAtEpochMs(newEpoch);
+                setAttemptDeadlineAt(newEpoch);
+                if (typeof newServerNow === "number") {
+                  serverClockOffsetMsRef.current = newServerNow - Date.now();
+                }
+              }}
+            />
+          )}
 
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowSectionSubmitModal(false)}
-                className="px-4 py-2.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-colors"
-              >
-                Return to Section
-              </button>
-
-              <button
-                type="button"
-                onClick={handleCompleteCurrentSection}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-amber-600/20"
-              >
-                <Lock className="w-4 h-4" />
-                Yes, Submit Section & Proceed
-              </button>
-            </div>
-          </div>
+          {/* Pre-Exam Close Non-Essential Apps Gate Modal */}
+          {renderCloseAppsGateModal()}
         </div>
-      )}
-
-      {/* Confirmation Modal */}
-      {showSubmitModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Submit Assessment"
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-        >
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-5 animate-in fade-in zoom-in-95 shadow-2xl">
-            <div className="flex items-center gap-3 text-primary">
-              <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
-                <Send className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-foreground">Submit Assessment?</h3>
-                <p className="text-xs text-muted-foreground">Once submitted, your answers will be finalized for evaluation.</p>
-              </div>
-            </div>
-
-            <div className={`p-4 bg-muted/40 border border-border rounded-2xl grid gap-2 text-center text-xs font-mono ${isSequentialActive ? "grid-cols-2" : "grid-cols-3"}`}>
-              <div className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground uppercase font-bold">Answered</span>
-                <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">{answeredCount}</div>
-              </div>
-              {!isSequentialActive && <div className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground uppercase font-bold">Review</span>
-                <div className="text-xl font-bold text-amber-600 dark:text-amber-400">{reviewCount}</div>
-              </div>}
-              <div className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground uppercase font-bold">Unattempted</span>
-                <div className="text-xl font-bold text-muted-foreground">{unattemptedCount}</div>
-              </div>
-            </div>
-
-            {violations.length > 0 && (
-              <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>Notice: {violations.length} proctoring event(s) logged and submitted with attempt.</span>
-              </div>
-            )}
-
-            {!isSequentialActive && activeSectionIndex < sectionGroups.length - 1 && (
-              <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-[11px] text-rose-600 dark:text-rose-400 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>Warning: You have uncompleted sections remaining ({sectionGroups.length - 1 - activeSectionIndex} remaining). Submitting now will finalize your entire assessment.</span>
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowSubmitModal(false)}
-                className="px-4 py-2.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-colors"
-              >
-                Return to Exam
-              </button>
-
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={() => submitExam(false)}
-                className="inline-flex items-center gap-2 px-6 py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-bold rounded-xl transition-all shadow-md shadow-primary/20 disabled:opacity-50"
-              >
-                {isSubmitting ? <Spinner className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                Yes, Submit Now
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Proctoring Violation Warning Modal is integrated in security overlay */}
-
-      {/* Bottom Utility Dock for Native CodeSkill LockDown Client */}
-      {isLockdownClient() && (
-        <LockdownUtilityDock
-          assessmentId={id}
-          sessionId={attestedSessionId}
-          allowCalculators={allowCalculators}
-          allowScratchpad={allowScratchpad}
-          allowReferenceDoc={allowReferenceDoc}
-          referencePdfUrl={referencePdfUrl}
-          bottomInset={compactLockdown ? 58 : undefined}
-          showSyncStatus={!compactLockdown}
-          isSubmitted={isSubmitting || submissionRequestedRef.current}
-          onSafeReload={async () => {
-            if (compactLockdown) flushDraftToState();
-            await offlineAutosaveQueue.forceSyncNow(api);
-          }}
-          onTimerSync={(newEpoch, newServerNow) => {
-            setServerEndsAtEpochMs(newEpoch);
-            setAttemptDeadlineAt(newEpoch);
-            if (typeof newServerNow === "number") {
-              serverClockOffsetMsRef.current = newServerNow - Date.now();
-            }
-          }}
-        />
-      )}
-
-      {/* Pre-Exam Close Non-Essential Apps Gate Modal */}
-      {renderCloseAppsGateModal()}
-    </div>
-    </SafeExamBrowser>
+      </SafeExamBrowser>
     </LockdownRouteGuard>
   );
 }

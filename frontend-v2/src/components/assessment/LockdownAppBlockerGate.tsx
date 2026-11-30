@@ -33,7 +33,7 @@ export default function LockdownAppBlockerGate({
   onReadyRef.current = onReady;
 
   const fetchApps = useCallback(async () => {
-    if (!isLockdownClient() || !requireCloseOtherApps) {
+    if (!isLockdownClient()) {
       setBlockingApps([]);
       setIsPolling(false);
       onReadyRef.current();
@@ -41,7 +41,12 @@ export default function LockdownAppBlockerGate({
     }
 
     try {
-      const apps = await listBlockingApps();
+      const detected = await listBlockingApps();
+      // Even when requireCloseOtherApps is false, forbidden tools will still fail
+      // run_preflight_checks() during attestation, so surface them for closing.
+      const apps = requireCloseOtherApps
+        ? detected
+        : detected.filter((a) => a.category === "forbidden");
       setBlockingApps(apps);
       if (apps.length === 0) {
         if (lastLoggedAppsKeyRef.current !== "") {
@@ -94,7 +99,15 @@ export default function LockdownAppBlockerGate({
   const handleKillAll = async () => {
     setIsClosingAll(true);
     try {
-      const remaining = await killAllBlockingApps(true);
+      let remaining: BlockingAppInfo[];
+      if (requireCloseOtherApps) {
+        remaining = await killAllBlockingApps(true);
+      } else {
+        for (const app of blockingApps) {
+          await killBlockingApp(app.pid, true);
+        }
+        remaining = (await listBlockingApps()).filter((a) => a.category === "forbidden");
+      }
       setBlockingApps(remaining);
       if (remaining.length === 0) {
         onReadyRef.current();

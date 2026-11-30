@@ -2752,6 +2752,10 @@ function AssessmentAttempt({ id }: { id: string }) {
 
   const preparationError = settingsError || startError;
   if (preparationError) {
+    const isBlockingAppsStartError =
+      !settingsError &&
+      isLockdownClient() &&
+      /Unauthorized background applications running|Stealth overlay windows detected/i.test(preparationError);
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12">
         <section className="w-full max-w-xl rounded-2xl border border-border bg-card p-7 text-center shadow-sm">
@@ -2759,6 +2763,18 @@ function AssessmentAttempt({ id }: { id: string }) {
           <h1 className="text-xl font-bold text-foreground">Assessment could not be started</h1>
           <p role="alert" className="mt-3 text-sm text-muted-foreground">{preparationError}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
+            {isBlockingAppsStartError && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStartError(null);
+                  setIsAppsGatePassed(false);
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-500 cursor-pointer"
+              >
+                Close Blocking Apps
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

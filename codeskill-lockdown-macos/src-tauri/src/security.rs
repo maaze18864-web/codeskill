@@ -1713,7 +1713,9 @@ pub fn list_blocking_apps() -> Result<Vec<BlockingAppInfo>, String> {
     // 1. Check for forbidden background processes first using persistent WATCHDOG_SYSTEM
     {
         let mut lock = WATCHDOG_SYSTEM.lock().unwrap_or_else(|e| e.into_inner());
-        let refresh_kind = ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet);
+        let refresh_kind = ProcessRefreshKind::new()
+            .with_cmd(UpdateKind::OnlyIfNotSet)
+            .with_exe(UpdateKind::OnlyIfNotSet);
 
         if lock.is_none() {
             let mut sys = System::new();
@@ -1730,14 +1732,27 @@ pub fn list_blocking_apps() -> Result<Vec<BlockingAppInfo>, String> {
                     continue;
                 }
                 let name = process.name().to_string_lossy().to_string();
-                let exe = process.exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                let exe = process.exe().map(|p| p.to_string_lossy().to_string());
+                let cmd = process
+                    .cmd()
+                    .iter()
+                    .map(|s| s.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(" ");
 
-                if let Some(forbidden_name) = is_forbidden_process(&name, Some(&exe)) {
+                let full_exe_cmd = match (exe.as_ref(), cmd.is_empty()) {
+                    (Some(e), false) => Some(format!("{} {}", e, cmd)),
+                    (Some(e), true) => Some(e.clone()),
+                    (None, false) => Some(cmd.clone()),
+                    (None, true) => None,
+                };
+
+                if let Some(forbidden_name) = is_forbidden_process(&name, full_exe_cmd.as_deref()) {
                     apps.push(BlockingAppInfo {
                         pid: p_id,
                         name: format!("{} ({})", name, forbidden_name),
                         category: "forbidden".to_string(),
-                        bundle_or_path: exe,
+                        bundle_or_path: exe.unwrap_or(cmd),
                         can_force_kill: true,
                     });
                 }

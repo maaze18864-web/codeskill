@@ -12,7 +12,6 @@ import LockdownStartupPermissionChecklist from "./LockdownStartupPermissionCheck
 
 interface LockdownRouteGuardProps {
   assessmentId: string;
-  requiresLockdown?: boolean;
   allowedUrlPatterns?: string[];
   allowFindOnPage?: boolean;
   accommodations?: {
@@ -25,7 +24,6 @@ interface LockdownRouteGuardProps {
 
 export default function LockdownRouteGuard({
   assessmentId,
-  requiresLockdown = true,
   allowedUrlPatterns = [],
   allowFindOnPage = true,
   accommodations,
@@ -37,8 +35,7 @@ export default function LockdownRouteGuard({
 
   // 0. Verify one-time startup permissions checklist in LockDown client
   useEffect(() => {
-    if (!isLockdownClient() || !requiresLockdown) {
-      setShouldShowChecklist(false);
+    if (!isLockdownClient()) {
       setChecklistVerified(true);
       return;
     }
@@ -61,7 +58,7 @@ export default function LockdownRouteGuard({
         if (active) setChecklistVerified(true);
       });
     return () => { active = false; };
-  }, [requiresLockdown]);
+  }, []);
 
   // 1. Enforce single-assessment isolation in the native Rust client (only once checklist passed)
   useEffect(() => {

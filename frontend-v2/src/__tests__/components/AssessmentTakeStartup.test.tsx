@@ -1,6 +1,6 @@
 import React from "react";
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import TakeAssessmentPage from "@/app/assessments/[id]/take/page";
 import { studentAssessmentsAPI } from "@/config/api";
 import { offlineAutosaveQueue } from "@/lib/offline-autosave-queue";
@@ -16,10 +16,11 @@ jest.mock("react", () => ({ ...jest.requireActual("react"), use: () => ({ id: "e
 jest.mock("next/navigation", () => ({ useRouter: () => mockRouter, usePathname: () => "/assessments/exam/take" }));
 jest.mock("@/context/AuthContext", () => ({ __esModule: true, default: jest.requireActual("react").createContext(null) }));
 jest.mock("@/config/api", () => ({ __esModule: true, default: {}, studentAssessmentsAPI: {
-  getOverview: jest.fn(), startAttempt: jest.fn(),
+  getOverview: jest.fn(), startAttempt: jest.fn(), saveProgress: jest.fn(), navigateAttempt: jest.fn(),
 } }));
 jest.mock("@/lib/offline-autosave-queue", () => ({ offlineAutosaveQueue: {
   onStatusChange: () => () => {}, hydrate: jest.fn(), enqueue: jest.fn(),
+  discardQuestions: jest.fn(), getPendingCount: () => 0,
 } }));
 jest.mock("@/lib/lockdown-bridge", () => ({
   ...jest.requireActual("@/lib/lockdown-bridge"),
@@ -227,6 +228,48 @@ it("moves between Mac questions from the header and flushes the draft on navigat
   expect(await screen.findByText("Choose a value")).toBeInTheDocument();
   fireEvent.click(header.getByRole("button", { name: "Previous question" }));
   expect(screen.getByRole("button", { name: "Clear code in Mac editor" })).toHaveAttribute("data-draft-status", "draft");
+});
+
+it.each(["macos", "windows"] as const)("saves before advancing from the sequential footer on %s LockDown", async (platform) => {
+  const nextQuestion = { _id: "q2", question: "Choose a second value", questionType: "mcq", options: ["A", "B"], questionIndex: 2 };
+  jest.mocked(detectClientPlatform).mockReturnValue(platform);
+  jest.mocked(studentAssessmentsAPI.getOverview).mockResolvedValueOnce({
+    data: { assessment: { ...overview.data.assessment, questionCount: 2, lockQuestionsSequentially: true } },
+  });
+  jest.mocked(studentAssessmentsAPI.startAttempt).mockResolvedValueOnce({
+    data: { ...attempt.data, lockQuestionsSequentially: true, totalQuestionCount: 2, currentQuestionIndex: 0 },
+  });
+  let finishSave!: () => void;
+  jest.mocked(studentAssessmentsAPI.saveProgress).mockReturnValueOnce(new Promise(resolve => {
+    finishSave = () => resolve({ data: {} });
+  }));
+  jest.mocked(studentAssessmentsAPI.navigateAttempt).mockResolvedValueOnce({ data: {
+    navigationAllowed: true,
+    currentQuestionIndex: 1,
+    navigationVersion: 1,
+    permittedQuestion: nextQuestion,
+  } });
+
+  render(<TakeAssessmentPage params={Promise.resolve({ id: "exam" })} />);
+  const question = await screen.findByText("What is two plus two?");
+  const footer = screen.getByRole("navigation", { name: "Assessment navigation and actions" });
+  const next = within(footer).getByRole("button", { name: "Save & Next" });
+  expect(question.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "Question navigation" })).not.toBeInTheDocument();
+  expect(within(footer).queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "B 4" }));
+  fireEvent.click(next);
+  expect(within(footer).getByRole("button", { name: "Saving…" })).toBeDisabled();
+  expect(studentAssessmentsAPI.saveProgress).toHaveBeenCalledWith("exam", expect.objectContaining({
+    responses: [expect.objectContaining({ questionId: "q1", selectedAnswer: 1, status: "answered" })],
+  }));
+  expect(studentAssessmentsAPI.navigateAttempt).not.toHaveBeenCalled();
+
+  await act(async () => finishSave());
+  expect(await screen.findByText(nextQuestion.question)).toBeInTheDocument();
+  expect(studentAssessmentsAPI.navigateAttempt).toHaveBeenCalledWith("exam", expect.objectContaining({ targetQuestionIndex: 1 }));
+  expect(within(footer).getByRole("button", { name: "Submit Assessment" })).toBeEnabled();
 });
 
 it("restores an edit made immediately before refresh only for the same Mac attempt", async () => {

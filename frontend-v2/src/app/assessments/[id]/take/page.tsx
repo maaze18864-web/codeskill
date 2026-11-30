@@ -2921,9 +2921,9 @@ function AssessmentAttempt({ id }: { id: string }) {
         maxTabSwitches={maxTabSwitches}
         submitDisabled={(isSequentialActive && !isLastQuestion) || (isSectionLockActive && Boolean(activeSection))}
         onToggleSidebar={toggleQuestionSidebar}
-        onPreviousQuestion={compactLockdown ? handlePreviousQuestion : undefined}
-        onNextQuestion={compactLockdown ? handleSaveAndNext : undefined}
-        previousQuestionDisabled={isNavigating || isSequentialActive || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
+        onPreviousQuestion={compactLockdown && !isSequentialActive ? handlePreviousQuestion : undefined}
+        onNextQuestion={compactLockdown && !isSequentialActive ? handleSaveAndNext : undefined}
+        previousQuestionDisabled={isNavigating || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
         nextQuestionDisabled={isNavigating || isLastQuestion}
         onToggleFullscreen={toggleFullscreen}
         onSubmit={openSubmitModal}
@@ -3380,9 +3380,9 @@ function AssessmentAttempt({ id }: { id: string }) {
                 )}
 
                 {/* Previous question */}
-                {!compactLockdown && (
+                {!compactLockdown && !isSequentialActive && (
                   <button type="button" onClick={handlePreviousQuestion}
-                    disabled={isSequentialActive || (isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0)}
+                    disabled={isSectionLockActive ? isFirstQuestionOfCurrentSection : currentIndex === 0}
                     className="inline-flex items-center gap-1 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer sm:px-4"
                   >
                     <ChevronLeft className="size-4" /> <span>Previous</span>
@@ -3410,15 +3410,19 @@ function AssessmentAttempt({ id }: { id: string }) {
                           : "Review answers"}
                     </span>
                   </button>
-                ) : !compactLockdown && (
+                ) : (!compactLockdown || isSequentialActive) && (
                   <button
                     type="button"
                     onClick={handleSaveAndNext}
                     disabled={isNavigating}
-                    className="inline-flex items-center gap-1 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-sm shadow-primary/20 transition-all hover:bg-primary/90 disabled:opacity-60 disabled:cursor-wait cursor-pointer sm:px-5"
+                    className={`inline-flex items-center gap-1 bg-primary text-xs font-bold text-primary-foreground transition-all hover:bg-primary/90 disabled:cursor-wait disabled:opacity-60 cursor-pointer ${compactLockdown
+                      ? "ml-auto h-8 rounded-md px-3"
+                      : "rounded-xl px-4 py-2 shadow-sm shadow-primary/20 sm:px-5"}`}
                   >
-                    <span>{isNavigating ? "Loading…" : "Next question"}</span>
-                    <ChevronRight className="size-4" />
+                    <span>{isSequentialActive
+                      ? (isNavigating ? "Saving…" : "Save & Next")
+                      : (isNavigating ? "Loading…" : "Next question")}</span>
+                    <ChevronRight aria-hidden="true" className="size-4" />
                   </button>
                 )}
               </nav>

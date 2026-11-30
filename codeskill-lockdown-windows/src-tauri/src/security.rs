@@ -1535,26 +1535,55 @@ fn request_macos_media_access(media_type: &str) {
 }
 
 #[cfg(target_os = "windows")]
+#[cfg(target_os = "windows")]
 fn get_windows_consent_status(device: &str) -> String {
-    use windows::Win32::System::Registry::{RegOpenKeyExW, RegQueryValueExW, RegCloseKey, HKEY, HKEY_CURRENT_USER, KEY_READ};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+        KEY_READ,
+    };
+    let global_subkey = format!(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{}",
+        device
+    );
+    let non_packaged_subkey = format!("{}\\NonPackaged", global_subkey);
+
     unsafe {
-        let subkey = format!("Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{}", device);
-        let wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut key = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, windows::core::PCWSTR(wide.as_ptr()), 0, KEY_READ, &mut key).is_ok() {
-            let val_name = windows::core::w!("Value");
-            let mut buf = [0u16; 64];
-            let mut size = (buf.len() * 2) as u32;
-            if RegQueryValueExW(key, val_name, None, None, Some(buf.as_mut_ptr() as *mut u8), Some(&mut size)).is_ok() {
-                let s = String::from_utf16_lossy(&buf);
-                let _ = RegCloseKey(key);
-                if s.to_lowercase().starts_with("allow") {
-                    return "granted".to_string();
-                } else if s.to_lowercase().starts_with("deny") {
-                    return "denied".to_string();
+        for subkey in [&global_subkey, &non_packaged_subkey] {
+            for root_key in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+                let wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+                let mut key = HKEY::default();
+                if RegOpenKeyExW(
+                    root_key,
+                    windows::core::PCWSTR(wide.as_ptr()),
+                    0,
+                    KEY_READ,
+                    &mut key,
+                )
+                .is_ok()
+                {
+                    let val_name = windows::core::w!("Value");
+                    let mut buf = [0u16; 64];
+                    let mut size = (buf.len() * 2) as u32;
+                    let res = RegQueryValueExW(
+                        key,
+                        val_name,
+                        None,
+                        None,
+                        Some(buf.as_mut_ptr() as *mut u8),
+                        Some(&mut size),
+                    );
+                    let _ = RegCloseKey(key);
+                    if res.is_ok() {
+                        let len = (size as usize / 2).min(buf.len());
+                        let s = String::from_utf16_lossy(&buf[..len])
+                            .trim_end_matches('\0')
+                            .to_lowercase();
+                        if s.starts_with("deny") {
+                            return "denied".to_string();
+                        }
+                    }
                 }
             }
-            let _ = RegCloseKey(key);
         }
     }
     "granted".to_string()

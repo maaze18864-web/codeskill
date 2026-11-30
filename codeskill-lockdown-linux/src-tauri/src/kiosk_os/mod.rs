@@ -71,6 +71,7 @@ pub fn release_os_kiosk_system() {
     {
         linux_impl::ungrab_x11_keyboard();
         linux_impl::stop_systemd_inhibit();
+        linux_impl::stop_linux_gnome_shortcut_lockdown();
     }
 }
 
@@ -115,6 +116,11 @@ pub fn release_os_kiosk(window: tauri::WebviewWindow) -> Result<(), String> {
         let _ = app.run_on_main_thread(move || {
             release_os_kiosk_system();
         });
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let _ = window.set_decorations(true);
     }
 
     clear_kiosk_dirty(&app);
@@ -285,14 +291,25 @@ pub fn enable_kiosk_mode(
 
     #[cfg(target_os = "linux")]
     {
-        let _ = window.set_always_on_top(true);
-        let _ = window.set_fullscreen(true);
-        let _ = window.set_content_protected(true);
-        let _ = window.set_resizable(false);
+        // GTK/WebKitGTK window operations (fullscreen, decorations, etc.) are applied
+        // on the main loop thread, mirroring the macOS kiosk path.
+        let win_clone = window.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = win_clone.set_decorations(false);
+            let _ = win_clone.set_always_on_top(true);
+            let _ = win_clone.set_content_protected(true);
+            let _ = win_clone.set_resizable(false);
+            let _ = win_clone.set_fullscreen(true);
+            let _ = win_clone.set_focus();
+        });
 
         linux_impl::check_wayland_session()?;
         linux_impl::setup_cgroup_containment();
-        let _ = linux_impl::grab_x11_keyboard();
+        // On Wayland/GNOME the compositor owns the global keyboard, so we disable
+        // its switching shortcuts (Alt+Tab, Super/Overview, workspaces, ...) via
+        // the live GSettings keybinding configuration. On X11 we fall back to the
+        // native X11 keyboard grab strategy.
+        linux_impl::engage_linux_kiosk(&app)?;
         linux_impl::start_systemd_inhibit();
 
         let mode = linux_impl::detect_kiosk_mode();
@@ -353,8 +370,8 @@ pub fn exit_lockdown_app(app: tauri::AppHandle) {
             let _ = std::fs::remove_dir_all(scoped);
         }
     }
-    // app.exit(0);
-    // std::process::exit(0);
+    // Exit the LockDown browser process after cleaning up
+    let _ = app.exit(0);
 }
 
 #[tauri::command]
@@ -365,9 +382,15 @@ pub fn authorize_local_clipboard_copy() {
     }
 }
 
-pub fn reassert_os_kiosk() {
+pub fn reassert_os_kiosk(window: &tauri::Window) {
     if !KIOSK_ACTIVE.load(Ordering::SeqCst) {
         return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Re-assert fullscreen and always-on-top if the window lost them.
+        let _ = window.set_always_on_top(true);
+        let _ = window.set_fullscreen(true);
     }
     #[cfg(target_os = "macos")]
     {

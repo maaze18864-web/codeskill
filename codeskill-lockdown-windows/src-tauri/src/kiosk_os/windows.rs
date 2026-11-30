@@ -40,8 +40,10 @@ const VK_RCONTROL: u32 = 0xA3;
 const VK_LMENU: u32 = 0xA4;
 const VK_RMENU: u32 = 0xA5;
 const LLKHF_ALTDOWN: u32 = 0x20;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const SERVICE_PIPE_NAME: &str = r"\\.\pipe\CodeSkillLockDownService";
+static SHELL_LOCKED_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 // Lock-free modifier state for WH_KEYBOARD_LL (zero I/O, zero mutexes, zero GetAsyncKeyState).
 static CTRL_DOWN: AtomicBool = AtomicBool::new(false);
@@ -689,8 +691,12 @@ pub fn disable_isolated_desktop() {
 }
 
 pub fn enable_shell_locked_mode() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    SHELL_LOCKED_ACTIVE.store(true, Ordering::SeqCst);
     let _ = std::process::Command::new("taskkill")
         .args(["/F", "/IM", "explorer.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
         .output();
 
     EXPLORER_WATCHER_STOP.store(false, Ordering::SeqCst);
@@ -703,6 +709,7 @@ pub fn enable_shell_locked_mode() -> Result<(), String> {
                 if proc.name().to_string_lossy().to_lowercase() == "explorer.exe" {
                     let _ = std::process::Command::new("taskkill")
                         .args(["/F", "/IM", "explorer.exe"])
+                        .creation_flags(CREATE_NO_WINDOW)
                         .output();
                 }
             }
@@ -712,10 +719,24 @@ pub fn enable_shell_locked_mode() -> Result<(), String> {
 }
 
 pub fn disable_shell_locked_mode() {
+    use std::os::windows::process::CommandExt;
+
     EXPLORER_WATCHER_STOP.store(true, Ordering::SeqCst);
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start explorer.exe"])
-        .spawn();
+    if !SHELL_LOCKED_ACTIVE.swap(false, Ordering::SeqCst) {
+        return;
+    }
+
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let explorer_running = sys
+        .processes()
+        .values()
+        .any(|proc| proc.name().to_string_lossy().eq_ignore_ascii_case("explorer.exe"));
+    if !explorer_running {
+        let _ = std::process::Command::new("explorer.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
 }
 
 // ---------------------------------------------------------------------------

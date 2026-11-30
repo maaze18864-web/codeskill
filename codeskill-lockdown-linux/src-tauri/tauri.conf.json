@@ -18,7 +18,7 @@
       {
         "label": "exam-kiosk",
         "title": "CodeSkill LockDown",
-        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) CodeSkillLockDown/1.0",
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) CodeSkillLockDown/1.0",
         "fullscreen": false,
         "width": 1280,
         "height": 850,

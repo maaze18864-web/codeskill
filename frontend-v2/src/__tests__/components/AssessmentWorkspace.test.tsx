@@ -7,9 +7,7 @@ import { clearAssessmentFaceReference, setAssessmentFaceReference } from "@/lib/
 
 jest.mock("react", () => ({ ...jest.requireActual("react"), use: () => ({ id: "workspace" }) }));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ replace: jest.fn() }) }));
-jest.mock("next/dynamic", () => () => function MockEditor({ value, onChange, options }: any) {
-  return <textarea aria-label="Assessment code editor" value={value} readOnly={options.readOnly} onChange={event => onChange(event.target.value)} />;
-});
+jest.mock("next/dynamic", () => () => require("@/test-utils/assessment-monaco").MockAssessmentMonaco);
 jest.mock("@/hooks/useExecutionRuntimes", () => ({ useExecutionRuntimes: () => [] }));
 jest.mock("@/config/api", () => ({
   studentAssessmentsAPI: { getOverview: jest.fn().mockResolvedValue({ data: { assessment: { proctoring: {} } } }), startAttempt: jest.fn(), submitAttempt: jest.fn(), saveProgress: jest.fn().mockResolvedValue({}), navigateAttempt: jest.fn(), completeSection: jest.fn(), evaluateCode: jest.fn() },
@@ -101,6 +99,37 @@ it("shows only the active question and attempted counts in sequential assessment
   expect(screen.queryByRole("complementary", { name: "Assessment question sidebar" })).not.toBeInTheDocument();
   expect(screen.queryByText("Sequential Navigation")).not.toBeInTheDocument();
   expect(screen.queryByText("10 Qs")).not.toBeInTheDocument();
+});
+
+it("saves the latest coding edit when advancing without waiting for autosave", async () => {
+  const coding = { ...questions[1], questionIndex: 1 };
+  const next = { ...questions[2], questionIndex: 2 };
+  jest.mocked(studentAssessmentsAPI.startAttempt).mockResolvedValueOnce({
+    data: {
+      title: "Sequential coding assessment",
+      durationMinutes: 60,
+      startedAt: new Date().toISOString(),
+      lockQuestionsSequentially: true,
+      totalQuestionCount: 2,
+      currentQuestionIndex: 0,
+      questions: [coding],
+    },
+  });
+  jest.mocked(studentAssessmentsAPI.navigateAttempt).mockResolvedValueOnce({
+    data: { navigationAllowed: true, currentQuestionIndex: 1, navigationVersion: 1, permittedQuestion: next },
+  });
+
+  await enterWorkspace();
+  const editor = await screen.findByRole("textbox", { name: "Assessment code editor" });
+  const latestCode = 'print("final keystroke")';
+  fireEvent.change(editor, { target: { value: latestCode } });
+  const footer = screen.getByRole("navigation", { name: "Assessment navigation and actions" });
+  fireEvent.click(within(footer).getByRole("button", { name: "Save & Next" }));
+
+  expect(await screen.findByText(next.question)).toBeInTheDocument();
+  expect(studentAssessmentsAPI.saveProgress).toHaveBeenCalledWith("workspace", expect.objectContaining({
+    responses: [expect.objectContaining({ questionId: coding._id, code: latestCode, status: "draft" })],
+  }));
 });
 
 it("allows navigation inside the active section and requires section submission before advancing", async () => {

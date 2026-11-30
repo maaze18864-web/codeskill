@@ -1,13 +1,10 @@
 import "@testing-library/jest-dom";
+import { Profiler } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import DSAAssessmentEditor from "@/components/assessment/DSAAssessmentEditor";
 import { runAPI, studentAssessmentsAPI } from "@/config/api";
 
-jest.mock("next/dynamic", () => () => function MockEditor({
-  value, onChange,
-}: { value: string; onChange: (value: string) => void }) {
-  return <textarea aria-label="Code editor" value={value} onChange={(event) => onChange(event.target.value)} />;
-});
+jest.mock("next/dynamic", () => () => require("@/test-utils/assessment-monaco").MockAssessmentMonaco);
 jest.mock("@/context/ThemeContext", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }));
 jest.mock("@/hooks/useExecutionRuntimes", () => ({ useExecutionRuntimes: () => [] }));
 jest.mock("@/config/api", () => ({
@@ -57,7 +54,9 @@ it("keeps every compilation diagnostic through edits and replaces them on the ne
     expect(screen.getByText(/Main.java:16: unexpected token/)).toHaveTextContent(/Main.java:10: missing semicolon.*Main.java:20: unknown name/);
 
     const modifiedCode = " class Main {}";
-    fireEvent.change(screen.getByRole("textbox", { name: "Code editor" }), { target: { value: modifiedCode } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Assessment code editor" }), { target: { value: modifiedCode } });
+    expect(onDraftChange).not.toHaveBeenCalled();
+    act(() => { jest.advanceTimersByTime(250); });
     expect(onDraftChange).toHaveBeenCalledWith(modifiedCode, "java", { java: modifiedCode });
     expect(screen.getByText(/Main.java:16: unexpected token/)).toBeInTheDocument();
     expect(screen.getByText(/Showing results for the code last executed/)).toBeInTheDocument();
@@ -135,7 +134,7 @@ it("keeps the existing single custom input in the standard editor", () => {
   expect(screen.queryByRole("button", { name: "Add case" })).not.toBeInTheDocument();
 });
 
-it("shows only public cases and keeps the code when a sample becomes custom", () => {
+it("shows only public cases and keeps the code when a sample becomes custom", async () => {
   const onDraftChange = jest.fn();
   render(<DSAAssessmentEditor macLockdown assessmentId="exam-1"
     question={{
@@ -159,18 +158,18 @@ it("shows only public cases and keeps the code when a sample becomes custom", ()
   expect(screen.queryByText("private output")).not.toBeInTheDocument();
 
   const code = "print(input().strip())";
-  fireEvent.change(screen.getByRole("textbox", { name: "Code editor" }), { target: { value: code } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Assessment code editor" }), { target: { value: code } });
   fireEvent.click(consolePanel.getByRole("button", { name: "Use as custom" }));
   expect(consolePanel.getByRole("textbox", { name: "Custom case 1 input" })).toHaveValue("visible input");
-  expect(screen.getByRole("textbox", { name: "Code editor" })).toHaveValue(code);
-  expect(onDraftChange).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("textbox", { name: "Assessment code editor" })).toHaveValue(code);
+  await waitFor(() => expect(onDraftChange).toHaveBeenCalledTimes(1));
   fireEvent.click(consolePanel.getByRole("button", { name: "Remove custom case 1" }));
   expect(consolePanel.getByRole("button", { name: "Case 1" })).toHaveAttribute("aria-pressed", "true");
 });
 
-it("restores an intentionally cleared Mac draft instead of inserting the template again", () => {
+it.each([false, true])("restores an intentionally cleared draft with compact LockDown set to %s", (macLockdown) => {
   render(<DSAAssessmentEditor
-    macLockdown assessmentId="exam-1"
+    macLockdown={macLockdown} assessmentId="exam-1"
     question={{
       _id: "q1", questionIndex: 1, question: "Echo", topic: "Basics", difficulty: "easy",
       marks: 1, starterCode: "print(input())", language: "python",
@@ -178,7 +177,7 @@ it("restores an intentionally cleared Mac draft instead of inserting the templat
     savedResponse={{ code: "", language: "python", status: "draft" }}
     onSave={jest.fn()}
   />);
-  expect(screen.getByRole("textbox", { name: "Code editor" })).toHaveValue("");
+  expect(screen.getByRole("textbox", { name: "Assessment code editor" })).toHaveValue("");
 });
 
 const macQuestion = {
@@ -186,6 +185,34 @@ const macQuestion = {
   topic: "Basics", difficulty: "easy", marks: 1, starterCode: "print(input())",
   testCases: [{ id: "sample-1", input: "42", expected: "expected text" }],
 };
+
+it.each([false, true])("keeps typing out of React commits with compact LockDown set to %s", (macLockdown) => {
+  jest.useFakeTimers();
+  try {
+    const onRender = jest.fn();
+    const onDraftChange = jest.fn();
+    render(<Profiler id="assessment-editor" onRender={onRender}>
+      <DSAAssessmentEditor assessmentId="exam-1" macLockdown={macLockdown} question={macQuestion}
+        onSave={jest.fn()} onDraftChange={onDraftChange} />
+    </Profiler>);
+    const editor = screen.getByRole("textbox", { name: "Assessment code editor" });
+    onRender.mockClear();
+
+    for (let index = 1; index <= 60; index++) {
+      fireEvent.change(editor, { target: { value: "x".repeat(index) } });
+    }
+    expect(editor).toHaveValue("x".repeat(60));
+    expect(onRender).not.toHaveBeenCalled();
+    expect(onDraftChange).not.toHaveBeenCalled();
+
+    act(() => { jest.advanceTimersByTime(250); });
+    expect(onRender).toHaveBeenCalledTimes(1);
+    expect(onDraftChange).toHaveBeenCalledTimes(1);
+    expect(onDraftChange).toHaveBeenCalledWith("x".repeat(60), "python", { python: "x".repeat(60) });
+  } finally {
+    jest.useRealTimers();
+  }
+});
 
 it("runs defaults and custom cases together even when a custom case is selected", async () => {
   jest.mocked(runAPI.run).mockResolvedValueOnce({ data: {
@@ -302,5 +329,5 @@ it("leaves the draft available when the judge cannot evaluate a Mac submission",
   await waitFor(() => expect(screen.getByText("Judge is unavailable")).toBeInTheDocument());
   expect(screen.queryByText("Code submitted")).not.toBeInTheDocument();
   expect(onSave).not.toHaveBeenCalled();
-  expect(screen.getByRole("textbox", { name: "Code editor" })).toHaveValue("print(input())");
+  expect(screen.getByRole("textbox", { name: "Assessment code editor" })).toHaveValue("print(input())");
 });

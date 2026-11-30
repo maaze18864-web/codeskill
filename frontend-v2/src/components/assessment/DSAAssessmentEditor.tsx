@@ -2,7 +2,9 @@
 
 import { useExecutionRuntimes } from "@/hooks/useExecutionRuntimes";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { memo, useState, useRef, useEffect, useCallback, useImperativeHandle, useMemo, type Ref } from "react";
+import type { OnChange, OnMount } from "@monaco-editor/react";
+import type { editor as monacoEditor } from "monaco-editor";
 import dynamic from "next/dynamic";
 import { ResizableAssessmentPanels } from "./ResizableAssessmentPanels";
 import { Group, Panel, Separator } from "react-resizable-panels";
@@ -10,6 +12,8 @@ import { MacAssessmentTestPanel } from "./MacAssessmentTestPanel";
 import { MacAssessmentExecutionResult, type MacRunCase, type MacSubmissionState } from "./MacAssessmentExecutionResult";
 import { useTheme } from "@/context/ThemeContext";
 const Editor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const editorLoading = <div className="p-4 h-full text-sm text-muted-foreground">Loading code editor…</div>;
+const DRAFT_UPDATE_DELAY_MS = 250;
 import {
   Play,
   CheckCircle2,
@@ -207,6 +211,7 @@ interface DSAAssessmentEditorProps {
     status?: string;
   };
   onDraftChange?: (code: string, language: string, codeByLanguage?: Record<string, string>) => void;
+  flushDraftRef?: Ref<() => void>;
   onSave: (code: string, language: string, testCasesPassed: number, totalTestCases: number) => void | Promise<void>;
   onControlsChange?: (controls: CodingExecutionControls) => void;
   onNext?: () => void;
@@ -215,13 +220,14 @@ interface DSAAssessmentEditorProps {
   macLockdown?: boolean;
 }
 
-export default function DSAAssessmentEditor({
+export default memo(function DSAAssessmentEditor({
   assessmentId,
   question,
   readingScale = 1,
   savedResponse,
   onSave,
   onDraftChange,
+  flushDraftRef,
   onControlsChange,
   onNext,
   isLastQuestion = false,
@@ -257,19 +263,19 @@ export default function DSAAssessmentEditor({
     return matchesSupported && matchesRuntime;
   };
 
-  const hasMacSavedDraft = macLockdown
-    && savedResponse?.code !== undefined
+  const hasSavedDraft = savedResponse?.code !== undefined
+    && Boolean(savedResponse.status)
     && savedResponse.status !== "unvisited"
     && savedResponse.status !== "skipped";
 
-  const initialLang = (() => {
+  const [language, setLanguage] = useState(() => {
     // 1. The candidate's explicitly saved local preference for this specific question
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem(`codeskill_lang_q_${question._id}`);
       if (saved && isLanguageAllowed(saved)) return canonicalEditorLanguage(saved);
     }
     // 2. Saved response code if the candidate actually wrote/saved code for this question
-    if ((savedResponse?.code || hasMacSavedDraft) && savedResponse?.language && isLanguageAllowed(savedResponse.language)) {
+    if ((savedResponse?.code || hasSavedDraft) && savedResponse?.language && isLanguageAllowed(savedResponse.language)) {
       return canonicalEditorLanguage(savedResponse.language);
     }
     // 3. Question author's configured default language
@@ -299,8 +305,7 @@ export default function DSAAssessmentEditor({
     // 7. First allowed in general
     const firstAllowed = LANGUAGES.find((l) => isLanguageAllowed(l.value))?.value;
     return firstAllowed || "python";
-  })();
-  const [language, setLanguage] = useState(initialLang);
+  });
 
   const getQuestionStarterCode = (lang: string): string | undefined => {
     const starter = questionStarterCode(question.starterCode, lang, question.language);
@@ -319,8 +324,8 @@ export default function DSAAssessmentEditor({
     const languageDraft = Object.entries(savedResponse?.codeByLanguage || {}).find(
       ([savedLanguage]) => canonicalEditorLanguage(savedLanguage) === canonicalEditorLanguage(lang),
     )?.[1];
-    if (languageDraft !== undefined && (macLockdown || languageDraft.trim().length > 0)) return languageDraft;
-    if (savedResponse?.code !== undefined && (hasMacSavedDraft || savedResponse.code.trim().length > 0)) {
+    if (languageDraft !== undefined) return languageDraft;
+    if (savedResponse?.code !== undefined && (hasSavedDraft || savedResponse.code.trim().length > 0)) {
       if (!savedResponse.language || canonicalEditorLanguage(savedResponse.language) === canonicalEditorLanguage(lang)) {
         return savedResponse.code;
       }
@@ -330,14 +335,31 @@ export default function DSAAssessmentEditor({
     return DEFAULT_STARTER_CODE[lang] || DEFAULT_STARTER_CODE.python;
   };
 
-  const [code, setCode] = useState(() => getInitialCode(initialLang));
-  const [codeByLang, setCodeByLang] = useState<Record<string, string>>(() => {
-    const initMap = Object.fromEntries(
+  const shouldHideEntryPoint = Boolean(question.hideMainMethod);
+  const [initialDraft] = useState(() => {
+    const code = getInitialCode(language);
+    const hidden = shouldHideEntryPoint ? hideEntryPoint(code, language) : undefined;
+    const codeByLanguage = Object.fromEntries(
       Object.entries(savedResponse?.codeByLanguage || {}).map(([savedLanguage, value]) => [canonicalEditorLanguage(savedLanguage), value]),
     );
-    initMap[canonicalEditorLanguage(initialLang)] = getInitialCode(initialLang);
-    return initMap;
+    codeByLanguage[language] = code;
+    return {
+      hidden: hidden && { hiddenCode: hidden.hiddenCode, insertionOffset: hidden.insertionOffset },
+      language,
+      codeByLanguage,
+      visibleCode: hidden?.visibleCode ?? code,
+    };
   });
+  const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
+  const detachedModels = useRef(new Set<monacoEditor.ITextModel>());
+  const draftRef = useRef({ ...initialDraft });
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [editorSeed, setEditorSeed] = useState(initialDraft.visibleCode);
+  const [displayedDraft, setDisplayedDraft] = useState(() => ({
+    code: initialDraft.codeByLanguage[language],
+    lineCount: initialDraft.visibleCode.split("\n").length,
+    charCount: initialDraft.visibleCode.length,
+  }));
   const [showLangDropdown, setShowLangDropdown] = useState(false);
   // Normalize test cases from question
   const sampleCases: TestCase[] = (question.testCases || []).filter(
@@ -435,53 +457,89 @@ export default function DSAAssessmentEditor({
   const [saveSuccessNotice, setSaveSuccessNotice] = useState<string | null>(null);
   const activeExecutionIdRef = useRef<string | null>(null);
 
+  const handleEditorDidMount = useCallback<OnMount>((editor) => {
+    editorRef.current = editor;
+  }, []);
+
+  // The editor wrapper disposes the active model. Release any models retained
+  // for language switching when we leave this question.
+  useEffect(() => {
+    const models = detachedModels.current;
+    return () => {
+      if (draftTimer.current !== null) {
+        clearTimeout(draftTimer.current);
+        draftTimer.current = null;
+      }
+      const activeModel = editorRef.current?.getModel();
+      for (const model of models) {
+        if (model !== activeModel && !model.isDisposed()) model.dispose();
+      }
+      models.clear();
+    };
+  }, []);
+
+  const readDraftCode = useCallback(() => {
+    const { hidden, visibleCode } = draftRef.current;
+    return hidden ? restoreEntryPoint(visibleCode, hidden.hiddenCode, hidden.insertionOffset) : visibleCode;
+  }, []);
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+
+  const publishDraft = useCallback(() => {
+    const draft = draftRef.current;
+    const code = readDraftCode();
+    draft.codeByLanguage = { ...draft.codeByLanguage, [draft.language]: code };
+    setDisplayedDraft({ code, lineCount: draft.visibleCode.split("\n").length, charCount: draft.visibleCode.length });
+    onDraftChangeRef.current?.(code, draft.language, draft.codeByLanguage);
+  }, [readDraftCode]);
+
+  const flushEditorDraft = useCallback(() => {
+    if (draftTimer.current === null) return;
+    clearTimeout(draftTimer.current);
+    draftTimer.current = null;
+    publishDraft();
+  }, [publishDraft]);
+  useImperativeHandle(flushDraftRef, () => flushEditorDraft, [flushEditorDraft]);
+
   useEffect(() => {
     if (savedResponse?.language && !isLanguageAllowed(savedResponse.language)) {
-      onDraftChange?.(code, initialLang, codeByLang);
+      publishDraft();
     }
   }, []);
 
-  const editorRef = useRef<any>(null);
-
-  const handleEditorDidMount = (editor: any) => {
-    editorRef.current = editor;
-  };
-
-  // Clean up Monaco models when question switches or component unmounts to prevent memory accumulation
-  useEffect(() => {
-    return () => {
-      if (editorRef.current) {
-        try {
-          const model = editorRef.current.getModel();
-          if (model && !model.isDisposed()) {
-            model.dispose();
-          }
-        } catch {
-          // Ignore disposal errors on unmount
+  // Monaco applies the edit immediately. Keep only the live draft and the
+  // protected driver's position here; React and autosave consume snapshots.
+  const handleEditorChange = useCallback<OnChange>((value, event) => {
+    const draft = draftRef.current;
+    if (value === undefined || value === draft.visibleCode) return;
+    if (draft.hidden) {
+      let offset = draft.hidden.insertionOffset;
+      if (event?.changes?.length && !event.isFlush && !event.isEolChange) {
+        // Monaco reports edits from the end of the document to the start.
+        for (const change of event.changes) {
+          const end = change.rangeOffset + change.rangeLength;
+          if (end <= offset) offset += change.text.length - change.rangeLength;
+          else if (change.rangeOffset < offset) offset = change.rangeOffset + change.text.length;
         }
+      } else {
+        offset = moveInsertionOffset(draft.visibleCode, value, offset);
       }
-    };
-  }, [question._id]);
+      draft.hidden.insertionOffset = offset;
+    }
+    draft.visibleCode = value;
+    if (draftTimer.current !== null) clearTimeout(draftTimer.current);
+    draftTimer.current = setTimeout(flushEditorDraft, DRAFT_UPDATE_DELAY_MS);
+  }, [flushEditorDraft]);
 
-
-
-  const shouldHideEntryPoint = Boolean(question.hideMainMethod);
-
-  // The parent keys this workspace by question ID. Drafts are restored from
-  // attempt state on each mount; saving does not reset the active editor model.
-  const updateCode = (value: string) => {
-    const hiddenEntryPoint = shouldHideEntryPoint ? hideEntryPoint(code, language) : undefined;
-    const nextCode = hiddenEntryPoint
-      ? restoreEntryPoint(
-          value,
-          hiddenEntryPoint.hiddenCode,
-          moveInsertionOffset(hiddenEntryPoint.visibleCode, value, hiddenEntryPoint.insertionOffset),
-        )
-      : value;
-    setCode(nextCode);
-    const next = { ...codeByLang, [canonicalEditorLanguage(language)]: nextCode };
-    setCodeByLang(next);
-    onDraftChange?.(nextCode, language, next);
+  const replaceDraft = (code: string, targetLanguage: string) => {
+    const hidden = shouldHideEntryPoint ? hideEntryPoint(code, targetLanguage) : undefined;
+    const visibleCode = hidden?.visibleCode ?? code;
+    const draft = draftRef.current;
+    draft.language = targetLanguage;
+    draft.hidden = hidden && { hiddenCode: hidden.hiddenCode, insertionOffset: hidden.insertionOffset };
+    draft.visibleCode = visibleCode;
+    setEditorSeed(visibleCode);
+    publishDraft();
   };
 
   // Language switch handler - caches previous language code and retrieves/generates new language boilerplate
@@ -491,32 +549,23 @@ export default function DSAAssessmentEditor({
       return;
     }
 
-    // Save current code to cache for active language
-    const activeLanguage = canonicalEditorLanguage(language);
+    flushEditorDraft();
     const targetLanguage = canonicalEditorLanguage(newLang);
-    const updatedCache = { ...codeByLang, [activeLanguage]: code };
+    const model = editorRef.current?.getModel();
+    if (model) detachedModels.current.add(model);
 
     // Determine target code for new language
-    let targetCode = updatedCache[targetLanguage];
-    if (!targetCode || targetCode.trim().length === 0) {
-      const starterCode = getQuestionStarterCode(newLang);
-      if (starterCode !== undefined && starterCode.trim().length > 0) {
-        targetCode = starterCode;
-      } else {
-        targetCode = DEFAULT_STARTER_CODE[newLang] || DEFAULT_STARTER_CODE.python;
-      }
-      updatedCache[targetLanguage] = targetCode;
-    }
-
-    setCodeByLang(updatedCache);
-    setCode(targetCode);
-    setLanguage(newLang);
+    const targetCode = draftRef.current.codeByLanguage[targetLanguage]
+      ?? getQuestionStarterCode(targetLanguage)
+      ?? DEFAULT_STARTER_CODE[targetLanguage]
+      ?? DEFAULT_STARTER_CODE.python;
+    replaceDraft(targetCode, targetLanguage);
+    setLanguage(targetLanguage);
     try {
       localStorage.setItem(`codeskill_lang_q_${question._id}`, newLang);
     } catch {
       // Preference persistence must never block the language switch.
     }
-    onDraftChange?.(targetCode, newLang, updatedCache);
     setShowLangDropdown(false);
 
     const langObj = LANGUAGES.find((l) => l.value === newLang);
@@ -531,12 +580,22 @@ export default function DSAAssessmentEditor({
       !forceDefault && starterCode !== undefined && starterCode.trim().length > 0
         ? starterCode
         : (DEFAULT_STARTER_CODE[language] || DEFAULT_STARTER_CODE.python);
-    const targetLang = canonicalEditorLanguage(language);
-    const updatedCache = { ...codeByLang, [targetLang]: template };
-
-    setCode(template);
-    setCodeByLang(updatedCache);
-    onDraftChange?.(template, language, updatedCache);
+    if (draftTimer.current !== null) {
+      clearTimeout(draftTimer.current);
+      draftTimer.current = null;
+    }
+    replaceDraft(template, language);
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (editor && model && model.getValue() !== draftRef.current.visibleCode) {
+      editor.pushUndoStop();
+      model.pushEditOperations(null, [{
+        range: model.getFullModelRange(),
+        text: draftRef.current.visibleCode,
+        forceMoveMarkers: true,
+      }], () => null);
+      editor.pushUndoStop();
+    }
     const langLabel = LANGUAGES.find((l) => l.value === language)?.label || language;
     setSaveSuccessNotice(
       starterCode && !forceDefault
@@ -548,17 +607,16 @@ export default function DSAAssessmentEditor({
 
   // Copy code
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(code);
+    navigator.clipboard.writeText(readDraftCode());
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const editorCode = shouldHideEntryPoint ? (hideEntryPoint(code, language)?.visibleCode ?? code) : code;
-  const lineCount = Math.max(1, editorCode.split("\n").length);
-
   // macOS runs all visible cases. Other clients retain their active-tab behavior.
   const handleRunTest = async () => {
     if (isRunning || isSubmitting || runCooldown > 0) return;
+    flushEditorDraft();
+    const code = readDraftCode();
     if (macLockdown) setMacSubmissionState(null);
 
     // Deduplication check: if code, language and custom input are identical to last run, display previous output
@@ -656,6 +714,8 @@ export default function DSAAssessmentEditor({
   // in attempt state even if the runner or progress endpoint is unavailable.
   const handleSubmitSolution = async () => {
     if (isRunning || isSubmitting || submitCooldown > 0) return;
+    flushEditorDraft();
+    const code = readDraftCode();
     if (macLockdown) setMacSubmissionState(null);
     setResultSource({ code, language });
 
@@ -779,6 +839,22 @@ export default function DSAAssessmentEditor({
   const resultsList = runResult?.results || (runResult?.result ? [runResult.result] : []);
   const allPassed =
     resultsList.length > 0 && resultsList.every((r: any) => r.passed || r.status === "accepted" || r.status === "success");
+  const editorOptions = useMemo<monacoEditor.IStandaloneEditorConstructionOptions>(() => ({
+    automaticLayout: true,
+    minimap: { enabled: false },
+    fontSize: Math.round(13 * readingScale),
+    lineNumbers: "on",
+    scrollBeyondLastLine: false,
+    wordWrap: "on",
+    bracketPairColorization: { enabled: false },
+    guides: { bracketPairs: false, indentation: true },
+    folding: false,
+    contextmenu: false,
+    padding: { top: 12, bottom: 12 },
+    tabSize: 4,
+    readOnly: isRunning || isSubmitting,
+    ariaLabel: "Assessment code editor",
+  }), [readingScale, isRunning, isSubmitting]);
 
   const editorWorkspace = (
     <>
@@ -820,7 +896,7 @@ export default function DSAAssessmentEditor({
         </div>
 
         <span className="text-[11px] text-muted-foreground hidden sm:inline font-mono">
-          {lineCount} lines • {editorCode.length} chars
+          {displayedDraft.lineCount} lines • {displayedDraft.charCount} chars
         </span>
       </div>
 
@@ -853,29 +929,14 @@ export default function DSAAssessmentEditor({
     <div className={`flex-1 min-w-0 overflow-hidden ${macLockdown ? "min-h-0" : "min-h-[120px]"}`} aria-label="Code editor workspace">
       <Editor
         height="100%"
-        path={`${question._id}/solution.${LANGUAGES.find(item => item.value === language)?.ext || language}`}
+        path={`assessment/${assessmentId}/${question._id}/solution.${LANGUAGES.find(item => item.value === language)?.ext || language}`}
         language={language}
-        value={editorCode}
-        onChange={value => { if (value !== undefined && value !== code) updateCode(value); }}
+        defaultValue={editorSeed}
+        onChange={handleEditorChange}
         onMount={handleEditorDidMount}
         theme={resolvedTheme === "dark" ? "vs-dark" : "light"}
-        options={{
-          automaticLayout: true,
-          minimap: { enabled: false },
-          fontSize: Math.round(13 * readingScale),
-          lineNumbers: "on",
-          scrollBeyondLastLine: false,
-          wordWrap: "on",
-          bracketPairColorization: { enabled: false },
-          guides: { bracketPairs: false, indentation: true },
-          folding: false,
-          contextmenu: false,
-          padding: { top: 12, bottom: 12 },
-          tabSize: 4,
-          readOnly: isRunning || isSubmitting,
-          ariaLabel: "Assessment code editor",
-        }}
-        loading={<div className="p-4 h-full text-sm text-muted-foreground">Loading code editor…</div>}
+        options={editorOptions}
+        loading={editorLoading}
       />
     </div>
 
@@ -903,7 +964,7 @@ export default function DSAAssessmentEditor({
     passedCount: runResult.passedCount ?? resultsList.filter((r: any) => r.passed).length,
     totalCount: runResult.totalCount ?? resultsList.length,
   } : null;
-  const staleResults = Boolean(runResult && resultSource && (resultSource.code !== code || resultSource.language !== language));
+  const staleResults = Boolean(runResult && resultSource && (resultSource.code !== displayedDraft.code || resultSource.language !== language));
   const executionFeedback = macLockdown ? (
     <MacAssessmentExecutionResult
       key={isRunning || isSubmitting ? "pending" : resultMode}
@@ -1318,4 +1379,4 @@ export default function DSAAssessmentEditor({
       )}
     </ResizableAssessmentPanels>
   );
-}
+});

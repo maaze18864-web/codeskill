@@ -2,19 +2,61 @@ import React from "react";
 import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ProblemsPage from "@/app/problems/page";
+import { TopicsPreview } from "@/components/landing/TopicsPreview";
 import { problemsAPI } from "@/config/api";
+import { CORE_PROBLEM_TOPICS } from "@/lib/problem-topics";
 
 jest.mock("@/config/api", () => ({ problemsAPI: { getAll: jest.fn() } }));
+jest.mock("next/navigation", () => ({
+  ...jest.requireActual("next/navigation"),
+  useSearchParams: () => {
+    const { useSyncExternalStore } = jest.requireActual<typeof import("react")>("react");
+    const subscribe = (update: () => void) => {
+      window.addEventListener("popstate", update);
+      return () => window.removeEventListener("popstate", update);
+    };
+    return new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search));
+  },
+}));
 const getAll = jest.mocked(problemsAPI.getAll);
 type Response = Awaited<ReturnType<typeof problemsAPI.getAll>>;
 const response = { data: { data: [{ id: "public-one", title: "Two Sum", slug: "two-sum", difficulty: "easy", categories: ["Arrays"], stats: { acceptanceRate: 45 } }], total: 42, page: 1, totalPages: 3 } } as Response;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  window.history.replaceState(null, "", "/problems");
+  const pushState = window.history.pushState.bind(window.history);
+  jest.spyOn(window.history, "pushState").mockImplementation((state, unused, url) => {
+    pushState(state, unused, url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
   localStorage.clear();
   getAll.mockResolvedValue(response);
 });
-afterEach(() => { jest.useRealTimers(); });
+afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
+
+it("links each landing topic to its matching catalog filter", () => {
+  render(<TopicsPreview />);
+  for (const category of CORE_PROBLEM_TOPICS) {
+    const link = screen.getByRole("link", { name: name => name.startsWith(category) });
+    expect(new URL(link.getAttribute("href")!, window.location.origin).searchParams.get("category")).toBe(category);
+  }
+  expect(screen.getByRole("link", { name: "Browse problems" })).toHaveAttribute("href", "/problems");
+});
+
+it("starts with the requested topic and follows category URL changes", async () => {
+  window.history.replaceState(null, "", "/problems?category=Hash+Maps+%26+Sets");
+  render(<ProblemsPage />);
+  expect(await screen.findByRole("link", { name: "Two Sum" })).toBeInTheDocument();
+  expect(getAll).toHaveBeenCalledTimes(1);
+  expect(getAll).toHaveBeenCalledWith(1, 20, "", "Hash Maps & Sets", expect.any(AbortSignal));
+  expect(screen.getByRole("button", { name: "Hash Maps & Sets" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Stacks & Queues" }));
+  await waitFor(() => expect(getAll).toHaveBeenLastCalledWith(1, 20, "", "Stacks & Queues", expect.any(AbortSignal)));
+  expect(new URLSearchParams(window.location.search).get("category")).toBe("Stacks & Queues");
+  act(() => { window.history.replaceState(null, "", "/problems?category=unknown"); window.dispatchEvent(new PopStateEvent("popstate")); });
+  await waitFor(() => expect(getAll).toHaveBeenLastCalledWith(1, 20, "", "All Topics", expect.any(AbortSignal)));
+});
 
 it("loads public problems for a guest and renders canonical IDs, difficulty, category, and pagination", async () => {
   render(<ProblemsPage />);

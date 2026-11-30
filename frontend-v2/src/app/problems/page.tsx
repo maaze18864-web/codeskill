@@ -3,11 +3,13 @@
 import { Search, Filter, ArrowUpRight, CheckCircle2, CircleDot } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { useState, useEffect } from "react";
+import { Suspense, useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { problemsAPI } from "@/config/api";
 import { Spinner } from "@/components/ui/spinner";
 import PracticePet from "@/components/pet/PracticePet";
 import { parsePublicProblemList, type PublicProblemList } from "@/lib/public-problems";
+import { PROBLEM_TOPICS, resolveProblemTopic } from "@/lib/problem-topics";
 
 import { useProblemProgress } from "@/hooks/useProblemProgress";
 import { ProblemProgressMark } from "@/components/problems/ProblemProgressMark";
@@ -17,11 +19,27 @@ import styles from "./Problems.module.css";
 const ITEMS_PER_PAGE = 20;
 
 export default function ProblemsPage() {
+  return (
+    <Suspense fallback={<div role="status" aria-label="Loading problems"><Spinner /></div>}>
+      <ProblemsCatalog />
+    </Suspense>
+  );
+}
+
+function ProblemsCatalog() {
+  const searchParams = useSearchParams();
   const [search, setSearch] = useState("");
-  const [activeCategory, setActiveCategory] = useState("All Topics");
+  const activeCategory = resolveProblemTopic(searchParams?.get("category"));
   const [difficulty, setDifficulty] = useState("All");
   const [showFilters, setShowFilters] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [pagination, setPagination] = useState({ category: activeCategory, page: 1 });
+  const currentPage = pagination.category === activeCategory ? pagination.page : 1;
+  const setCurrentPage = (page: number | ((previous: number) => number)) => {
+    setPagination(previous => ({
+      category: activeCategory,
+      page: typeof page === "number" ? page : page(previous.category === activeCategory ? previous.page : 1),
+    }));
+  };
   const [retry, setRetry] = useState(0);
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [result, setResult] = useState<{ key: string; data: PublicProblemList; error: string | null } | null>(null);
@@ -37,7 +55,7 @@ export default function ProblemsPage() {
     if (query === debouncedSearch) return;
     const timer = setTimeout(() => {
       setDebouncedSearch(query);
-      setCurrentPage(1);
+      setPagination(previous => ({ ...previous, page: 1 }));
     }, 300);
     return () => clearTimeout(timer);
   }, [search, debouncedSearch]);
@@ -60,7 +78,17 @@ export default function ProblemsPage() {
     return () => controller.abort();
   }, [currentPage, debouncedSearch, activeCategory, difficulty, requestKey]);
 
-  const categories = ["All Topics", "Arrays", "Strings", "Dynamic Programming", "Trees", "Graphs", "Math"];
+  const selectCategory = (category: typeof activeCategory) => {
+    if (category === activeCategory) {
+      setCurrentPage(1);
+      return;
+    }
+    const url = new URL(window.location.href);
+    if (category === PROBLEM_TOPICS[0]) url.searchParams.delete("category");
+    else url.searchParams.set("category", category);
+    setPagination({ category, page: 1 });
+    window.history.pushState(null, "", url);
+  };
 
   const filtered = problems;
   const progress = useProblemProgress(problems.map(problem => problem.id));
@@ -123,8 +151,8 @@ export default function ProblemsPage() {
         </div>
 
         <nav className={styles.topics} aria-label="Problem topics">
-          {categories.map(category => (
-            <button type="button" key={category} aria-pressed={activeCategory === category} onClick={() => { setActiveCategory(category); setCurrentPage(1); }}>
+          {PROBLEM_TOPICS.map(category => (
+            <button type="button" key={category} aria-pressed={activeCategory === category} onClick={() => selectCategory(category)}>
               {category}
             </button>
           ))}

@@ -573,7 +573,7 @@ function AssessmentAttempt({ id }: { id: string }) {
           const closeAppsRequired =
             asmt?.requireCloseOtherApps ??
             asmt?.securityPolicy?.requireCloseOtherApps ??
-            true;
+            (asmt?.proctoring?.mode === "non_proctored" ? false : true);
           setRequireCloseOtherApps(Boolean(closeAppsRequired));
           if (asmt?.allowSpellCheck !== undefined) {
             setAllowSpellCheck(Boolean(asmt.allowSpellCheck));
@@ -941,7 +941,12 @@ function AssessmentAttempt({ id }: { id: string }) {
 
       if (isWindowsLockdownClient()) {
         try {
-          await engageOsKiosk();
+          await engageOsKiosk({
+            proctoringEnabled: proctoring?.mode !== "non_proctored",
+            enforceFullscreen: proctoring?.enforceFullscreen !== false,
+            detectTabSwitch: proctoring?.detectTabSwitch !== false,
+            blockCopyPaste: proctoring?.blockCopyPaste !== false,
+          });
           setIsNativeKioskEngaged(true);
         } catch (error) {
           throw new Error("CodeSkill LockDown could not enter fullscreen. Please try again.", { cause: error });

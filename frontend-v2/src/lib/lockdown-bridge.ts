@@ -552,10 +552,20 @@ export async function enableKioskMode(): Promise<void> {
   return tauriInvoke<void>('enable_kiosk_mode');
 }
 
+export interface OsKioskOptions {
+  proctoringEnabled?: boolean;
+  enforceFullscreen?: boolean;
+  detectTabSwitch?: boolean;
+  blockCopyPaste?: boolean;
+}
+
 /**
  * Alias for enableKioskMode to explicitly engage OS kiosk lockdown and wipe clipboard.
  */
-export async function engageOsKiosk(): Promise<void> {
+export async function engageOsKiosk(options?: OsKioskOptions): Promise<void> {
+  if (isWindowsLockdownClient() && options) {
+    return tauriInvoke<void>('engage_os_kiosk', options);
+  }
   return tauriInvoke<void>('engage_os_kiosk');
 }
 

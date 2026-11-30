@@ -68,9 +68,13 @@ pub fn get_keyboard_layout() -> Result<String, String> {
 }
 
 pub fn scan_wifi_networks() -> Result<Vec<WifiNetworkInfo>, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let mut networks = Vec::new();
     if let Ok(output) = std::process::Command::new("netsh")
         .args(["wlan", "show", "networks", "mode=bssid"])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     {
         let text = String::from_utf8_lossy(&output.stdout);
@@ -119,9 +123,13 @@ pub fn scan_wifi_networks() -> Result<Vec<WifiNetworkInfo>, String> {
 }
 
 pub fn connect_wifi_network(ssid: String, _password: Option<String>) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     // Try connecting to existing profile
     let status = std::process::Command::new("netsh")
         .args(["wlan", "connect", &format!("name={}", ssid)])
+        .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map_err(|e| format!("Failed to connect on Windows: {}", e))?;
 

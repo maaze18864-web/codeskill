@@ -12,46 +12,60 @@ use windows::Win32::System::StationsAndDesktops::{
     DESKTOP_CREATEWINDOW, DESKTOP_SWITCHDESKTOP,
 };
 
-fn query_consent_store(device: &str) -> String {
+fn query_single_consent_key(root_key: HKEY, subkey: &str) -> Option<String> {
     unsafe {
-        for root_key in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-            let subkey = format!(
-                "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{}",
-                device
+        let wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(
+            root_key,
+            windows::core::PCWSTR(wide.as_ptr()),
+            0,
+            KEY_READ,
+            &mut key,
+        )
+        .is_ok()
+        {
+            let val_name = windows::core::w!("Value");
+            let mut buf = [0u16; 64];
+            let mut size = (buf.len() * 2) as u32;
+            let res = RegQueryValueExW(
+                key,
+                val_name,
+                None,
+                None,
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut size),
             );
-            let wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
-            let mut key = HKEY::default();
-            if RegOpenKeyExW(
-                root_key,
-                windows::core::PCWSTR(wide.as_ptr()),
-                0,
-                KEY_READ,
-                &mut key,
-            )
-            .is_ok()
-            {
-                let val_name = windows::core::w!("Value");
-                let mut buf = [0u16; 64];
-                let mut size = (buf.len() * 2) as u32;
-                if RegQueryValueExW(
-                    key,
-                    val_name,
-                    None,
-                    None,
-                    Some(buf.as_mut_ptr() as *mut u8),
-                    Some(&mut size),
-                )
-                .is_ok()
-                {
-                    let s = String::from_utf16_lossy(&buf);
-                    let _ = RegCloseKey(key);
-                    if s.to_lowercase().starts_with("allow") {
-                        return "granted".to_string();
-                    } else if s.to_lowercase().starts_with("deny") {
-                        return "denied".to_string();
-                    }
+            let _ = RegCloseKey(key);
+            if res.is_ok() {
+                let len = (size as usize / 2).min(buf.len());
+                let s = String::from_utf16_lossy(&buf[..len])
+                    .trim_end_matches('\0')
+                    .to_lowercase();
+                if s.starts_with("allow") {
+                    return Some("granted".to_string());
+                } else if s.starts_with("deny") {
+                    return Some("denied".to_string());
                 }
-                let _ = RegCloseKey(key);
+            }
+        }
+    }
+    None
+}
+
+fn query_consent_store(device: &str) -> String {
+    // Win32 desktop apps (Tauri / WebView2) are governed by both the global device toggle
+    // and the "Let desktop apps access your ..." (NonPackaged) toggle in Windows Settings.
+    let global_subkey = format!(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{}",
+        device
+    );
+    let non_packaged_subkey = format!("{}\\NonPackaged", global_subkey);
+
+    for subkey in [&global_subkey, &non_packaged_subkey] {
+        for root_key in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+            if query_single_consent_key(root_key, subkey).as_deref() == Some("denied") {
+                return "denied".to_string();
             }
         }
     }
@@ -181,7 +195,7 @@ pub fn inspect_live_permissions(
         items.push(PermissionChecklistItem {
             id: "camera".to_string(),
             name: "Webcam Access".to_string(),
-            description: "Allows video monitoring and identity verification during exams.".to_string(),
+            description: "Enable 'Camera access' and 'Let desktop apps access your camera' in Windows Settings (CodeSkill LockDown is a desktop app, not listed under Store apps).".to_string(),
             status: check_camera_status(),
             required: true,
             action_type: "open_settings".to_string(),
@@ -195,7 +209,7 @@ pub fn inspect_live_permissions(
         items.push(PermissionChecklistItem {
             id: "microphone".to_string(),
             name: "Microphone Access".to_string(),
-            description: "Allows audio environment monitoring during exams.".to_string(),
+            description: "Enable 'Microphone access' and 'Let desktop apps access your microphone' in Windows Settings (CodeSkill LockDown is a desktop app, not listed under Store apps).".to_string(),
             status: check_microphone_status(),
             required: true,
             action_type: "open_settings".to_string(),

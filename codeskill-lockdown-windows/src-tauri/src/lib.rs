@@ -1030,24 +1030,30 @@ pub fn run() {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => api.prevent_close(),
                     tauri::WindowEvent::Focused(false) => {
-                        let _ = window.emit(
-                            "lockdown:violation",
-                            serde_json::json!({
-                                "type": "tab_switch",
-                                "message": "Assessment window lost focus. Switching windows or desktops is not allowed."
-                            }),
-                        );
-                        let _ = window.unminimize();
-                        let _ = window.set_always_on_top(true);
-                        let _ = window.set_fullscreen(true);
-                        let _ = window.set_focus();
+                        if kiosk_os::should_detect_tab_switch() {
+                            let _ = window.emit(
+                                "lockdown:violation",
+                                serde_json::json!({
+                                    "type": "tab_switch",
+                                    "message": "Assessment window lost focus. Switching windows or desktops is not allowed."
+                                }),
+                            );
+                            let _ = window.unminimize();
+                            let _ = window.set_always_on_top(true);
+                            if kiosk_os::should_enforce_fullscreen() {
+                                let _ = window.set_fullscreen(true);
+                            }
+                            let _ = window.set_focus();
+                        }
                     }
                     tauri::WindowEvent::Focused(true) | tauri::WindowEvent::Resized(_) => {
-                        if matches!(window.is_minimized(), Ok(true)) {
-                            let _ = window.unminimize();
-                        }
-                        if matches!(window.is_fullscreen(), Ok(false)) {
-                            let _ = window.set_fullscreen(true);
+                        if kiosk_os::should_enforce_fullscreen() {
+                            if matches!(window.is_minimized(), Ok(true)) {
+                                let _ = window.unminimize();
+                            }
+                            if matches!(window.is_fullscreen(), Ok(false)) {
+                                let _ = window.set_fullscreen(true);
+                            }
                         }
                     }
                     _ => {}

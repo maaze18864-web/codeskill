@@ -5,7 +5,7 @@ import dayjs from "dayjs";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { adminAssessmentsAPI, adminQuestionsAPI, adminUsersAPI, type AssessmentTargetStudent } from "@/config/api";
-import { useAssessmentStore, type ProctoringSettings } from "./_store/useAssessmentStore";
+import { defaultSectionTitle, useAssessmentStore, type ProctoringSettings } from "./_store/useAssessmentStore";
 import QuestionPicker from "./_components/QuestionPicker";
 import AssessmentStudentPicker from "./_components/AssessmentStudentPicker";
 import AssessmentSectionNavigation from "./_components/AssessmentSectionNavigation";
@@ -13,13 +13,15 @@ import AssessmentSettingHelp from "./_components/AssessmentSettingHelp";
 import styles from "./AssessmentBuilder.module.css";
 import {
   ArrowLeft, CheckCircle2, Clock, Plus, Trash2, Shield, ShieldAlert,
-  ShieldOff, AlertTriangle, GripVertical, Settings, Save, Sparkles, X, GraduationCap,
+  ShieldOff, GripVertical, Settings, Save, Sparkles, X, GraduationCap,
   Lock, Search, Eye, EyeOff, Laptop, Monitor, KeyRound, Calculator, BookOpen, FileText,
   ShieldCheck, Globe, Camera, Fingerprint
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { ToastProvider, useToast } from "../../questions/create/_components/Toast"; // Reuse toast
 import { formatAssessmentDateTime, formatScheduleDuration, getAssessmentScheduleState } from "@/lib/assessment-schedule";
+
+const choiceClass = "flex h-full min-h-20 w-full items-start gap-2.5 rounded-xl border border-[hsl(var(--input))] bg-muted px-3 py-3 text-left transition-colors hover:border-primary aria-pressed:border-primary aria-pressed:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none";
 
 type StudentCohort = { semester: string; section: string };
 type AutoSelectionCriteria = {
@@ -202,7 +204,7 @@ function AssessmentBuilder() {
         if (!assessment) throw new Error("Assessment details were not returned by the server.");
         const sections = (assessment.sections || []).map((section, sectionIndex) => ({
           id: `section-${sectionIndex}`,
-          title: section.title || `Section ${String.fromCharCode(65 + sectionIndex)}`,
+          title: section.title || defaultSectionTitle(sectionIndex),
           description: section.description || "",
           order: Number(section.order) || 0,
           timeLimit: Number(section.timeLimit) || 0,
@@ -713,250 +715,143 @@ function AssessmentBuilder() {
             </div>
           </div>
 
-          {/* Proctoring Policy Selection: Fully Proctored, Partial Proctored (Manual Submission), Non Proctored */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Proctoring Enforcement Mode
-            </label>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Option 1: Fully Proctored */}
-              <div className="flex items-start rounded-xl border border-border bg-background">
-                <button
-                  type="button"
-                  aria-pressed={(store.proctoring.mode || 'fully_proctored') === 'fully_proctored'}
-                  onClick={() =>
-                    store.setProctoring({
-                      mode: 'fully_proctored',
-                      autoSubmitOnViolation: true,
-                      useCamera: true,
-                      enforceFullscreen: true,
-                      detectTabSwitch: true,
-                      blockCopyPaste: true,
-                    })
-                  }
-                  className={`flex min-w-0 flex-1 flex-col gap-1.5 rounded-lg p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
-                    (store.proctoring.mode || 'fully_proctored') === 'fully_proctored'
-                      ? 'border-primary bg-primary/5 ring-2 ring-primary/20 shadow-sm'
-                      : 'border-border bg-background hover:border-primary/40'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="shrink-0 p-1.5 rounded-lg bg-primary/10 text-primary">
-                      <Shield className="size-4" />
+          <div className="space-y-2">
+            <h3 id="assessment-proctoring-mode" className="text-sm font-semibold">Proctoring mode</h3>
+            <div role="group" aria-labelledby="assessment-proctoring-mode" className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {([
+                { mode: "fully_proctored", label: "Fully proctored", description: "Auto-submits at the violation limit.", Icon: Shield },
+                { mode: "partial_proctored", label: "Partially proctored", description: "Manual submission with violation penalties.", Icon: ShieldAlert },
+                { mode: "non_proctored", label: "Non-proctored", description: "No proctoring restrictions.", Icon: ShieldOff },
+              ] as const).map(({ mode, label, description, Icon }) => {
+                const selected = (store.proctoring.mode || "fully_proctored") === mode;
+                const proctored = mode !== "non_proctored";
+                return (
+                  <button key={mode} type="button" aria-pressed={selected} className={choiceClass}
+                    onClick={() => store.setProctoring({
+                      mode,
+                      autoSubmitOnViolation: mode === "fully_proctored",
+                      useCamera: proctored,
+                      enforceFullscreen: proctored,
+                      detectTabSwitch: proctored,
+                      blockCopyPaste: proctored,
+                      ...(mode === "partial_proctored"
+                        ? { violationPenaltyMarks: store.proctoring.violationPenaltyMarks || 2 }
+                        : mode === "non_proctored" ? { violationPenaltyMarks: 0 } : {}),
+                    })}
+                  >
+                    <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${selected ? "text-primary" : "text-muted-foreground"}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className={`block text-sm font-semibold ${selected ? "text-primary" : ""}`}>{label}</span>
+                      <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{description}</span>
                     </span>
-                    <h3 className="text-sm font-bold text-foreground">Fully Proctored</h3>
-                    {(store.proctoring.mode || 'fully_proctored') === 'fully_proctored' && (
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-primary text-primary-foreground">
-                        Active
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] font-medium text-amber-500 flex items-center gap-1">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    Auto-submits on violation limit
-                  </div>
-                </button>
-                <div className="m-2 shrink-0">
-                  <AssessmentSettingHelp name="Fully Proctored">
-                    Strict anti-cheat. Exceeding warning attempts (2–3 times) triggers automatic exam submission.
+                    <CheckCircle2 aria-hidden="true" className={`mt-0.5 size-4 shrink-0 text-primary ${selected ? "" : "invisible"}`} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Keep mode-dependent controls in place when the mode changes. */}
+          <div className="rounded-xl border border-border bg-background p-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h4 className="text-sm font-bold text-foreground flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 text-indigo-600" />
+                    Violation penalty
+                  </h4>
+                  <AssessmentSettingHelp name="Violation penalty" align="start">
+                    Deducted from candidate's final score for each recorded violation. Displayed live on candidate screen during test.
                   </AssessmentSettingHelp>
                 </div>
               </div>
-
-              {/* Option 2: Partial Proctored (Manual Submission) */}
-              <div className="flex items-start rounded-xl border border-border bg-background">
-                <button
-                  type="button"
-                  aria-pressed={store.proctoring.mode === 'partial_proctored'}
-                  onClick={() =>
-                    store.setProctoring({
-                      mode: 'partial_proctored',
-                      autoSubmitOnViolation: false,
-                      useCamera: true,
-                      enforceFullscreen: true,
-                      detectTabSwitch: true,
-                      blockCopyPaste: true,
-                      violationPenaltyMarks: store.proctoring.violationPenaltyMarks || 2,
-                    })
-                  }
-                  className={`flex min-w-0 flex-1 flex-col gap-1.5 rounded-lg p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
-                    store.proctoring.mode === 'partial_proctored'
-                      ? 'border-indigo-500 bg-indigo-500/5 ring-2 ring-indigo-500/20 shadow-sm'
-                      : 'border-border bg-background hover:border-indigo-500/40'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="shrink-0 p-1.5 rounded-lg bg-indigo-500/10 text-indigo-500">
-                      <ShieldAlert className="size-4" />
-                    </span>
-                    <h3 className="text-sm font-bold text-foreground">Partial Proctored</h3>
-                    {store.proctoring.mode === 'partial_proctored' && (
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white">
-                        Active
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    Manual submit · Negative marks on cheat
-                  </div>
-                </button>
-                <div className="m-2 shrink-0">
-                  <AssessmentSettingHelp name="Partial Proctored">
-                    Manual submission guaranteed. Candidate completes test, but every tab switch or violation deducts negative marks live.
-                  </AssessmentSettingHelp>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-muted-foreground">Partial proctoring only</span>
+                <div className="relative">
+                  <input
+                    type="number"
+                    aria-label="Marks deducted per violation"
+                    disabled={store.proctoring.mode !== "partial_proctored"}
+                    step="0.5"
+                    min="0"
+                    max="100"
+                    value={store.proctoring.violationPenaltyMarks ?? 2}
+                    onChange={(e) =>
+                      store.setProctoring({
+                        violationPenaltyMarks: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-24 px-3 py-1.5 bg-background border border-indigo-300 dark:border-indigo-800 rounded-lg disabled:opacity-50 text-sm font-bold text-red-500 focus:ring-2 focus:ring-indigo-500 text-center"
+                  />
                 </div>
-              </div>
-
-              {/* Option 3: Non Proctored */}
-              <div className="flex items-start rounded-xl border border-border bg-background">
-                <button
-                  type="button"
-                  aria-pressed={store.proctoring.mode === 'non_proctored'}
-                  onClick={() =>
-                    store.setProctoring({
-                      mode: 'non_proctored',
-                      autoSubmitOnViolation: false,
-                      useCamera: false,
-                      enforceFullscreen: false,
-                      detectTabSwitch: false,
-                      blockCopyPaste: false,
-                      violationPenaltyMarks: 0,
-                    })
-                  }
-                  className={`flex min-w-0 flex-1 flex-col gap-1.5 rounded-lg p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
-                    store.proctoring.mode === 'non_proctored'
-                      ? 'border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500/20 shadow-sm'
-                      : 'border-border bg-background hover:border-emerald-500/40'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="shrink-0 p-1.5 rounded-lg bg-emerald-500/10 text-emerald-500">
-                      <ShieldOff className="size-4" />
-                    </span>
-                    <h3 className="text-sm font-bold text-foreground">Non Proctored</h3>
-                    {store.proctoring.mode === 'non_proctored' && (
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
-                        Active
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    Free attempt · No restrictions
-                  </div>
-                </button>
-                <div className="m-2 shrink-0">
-                  <AssessmentSettingHelp name="Non Proctored">
-                    Standard open assessment. No camera, tab-switch restrictions, or proctoring deductions.
-                  </AssessmentSettingHelp>
-                </div>
+                <span className="text-xs font-medium text-muted-foreground">marks / violation</span>
               </div>
             </div>
           </div>
 
-          {/* If Partial Proctored: Editable Negative Marks Config */}
-          {store.proctoring.mode === 'partial_proctored' && (
-            <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/50 dark:bg-indigo-950/20 space-y-3 animate-in fade-in duration-200">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-sm font-bold text-foreground flex items-center gap-1.5">
-                      <ShieldAlert className="w-4 h-4 text-indigo-600" />
-                      Negative Marks per Violation (Tab switch / Cheating)
-                    </h4>
-                    <AssessmentSettingHelp name="Negative Marks per Violation" align="start">
-                      Deducted from candidate's final score for each recorded violation. Displayed live on candidate screen during test.
-                    </AssessmentSettingHelp>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-muted-foreground">Penalty:</span>
-                  <div className="relative">
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      max="100"
-                      value={store.proctoring.violationPenaltyMarks ?? 2}
-                      onChange={(e) =>
-                        store.setProctoring({
-                          violationPenaltyMarks: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="w-24 px-3 py-1.5 bg-background border border-indigo-300 dark:border-indigo-800 rounded-lg text-sm font-bold text-red-500 focus:ring-2 focus:ring-indigo-500 text-center"
-                    />
-                  </div>
-                  <span className="text-xs font-medium text-muted-foreground">marks / violation</span>
-                </div>
-              </div>
-            </div>
-          )}
-
           {/* Fine-grained Feature Toggles */}
-          {store.proctoring.mode !== 'non_proctored' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 pt-2">
-              <label className="flex items-center gap-3 p-3 rounded-xl border border-border bg-background cursor-pointer hover:bg-muted/30 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={store.proctoring.useCamera}
-                  onChange={(e) => store.setProctoring({ useCamera: e.target.checked })}
-                  className="rounded text-primary focus:ring-primary w-4 h-4"
-                />
-                <span className="text-sm font-semibold">Use Camera &amp; Microphone</span>
+          <fieldset disabled={store.proctoring.mode === "non_proctored"} className="grid disabled:opacity-60 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 pt-2">
+            <label className="flex items-center gap-3 p-3 rounded-xl border border-border bg-background cursor-pointer hover:bg-muted/30 transition-colors">
+              <input
+                type="checkbox"
+                checked={store.proctoring.useCamera}
+                onChange={(e) => store.setProctoring({ useCamera: e.target.checked })}
+                className="rounded text-primary focus:ring-primary w-4 h-4"
+              />
+              <span className="text-sm font-semibold">Use Camera &amp; Microphone</span>
+            </label>
+            <label className="flex items-center gap-3 p-3 rounded-xl border border-border bg-background cursor-pointer hover:bg-muted/30 transition-colors">
+              <input
+                type="checkbox"
+                checked={store.proctoring.enforceFullscreen}
+                onChange={(e) => store.setProctoring({ enforceFullscreen: e.target.checked })}
+                className="rounded text-primary focus:ring-primary w-4 h-4"
+              />
+              <span className="text-sm font-semibold">Enforce Fullscreen</span>
+            </label>
+            <label className="flex items-center gap-3 p-3 rounded-xl border border-border bg-background cursor-pointer hover:bg-muted/30 transition-colors">
+              <input
+                type="checkbox"
+                checked={store.proctoring.blockCopyPaste}
+                onChange={(e) => store.setProctoring({ blockCopyPaste: e.target.checked })}
+                className="rounded text-primary focus:ring-primary w-4 h-4"
+              />
+              <span className="text-sm font-semibold">Block Copy/Paste</span>
+            </label>
+            <label className="flex items-center gap-3 p-3 rounded-xl border border-border bg-background cursor-pointer hover:bg-muted/30 transition-colors">
+              <input
+                type="checkbox"
+                checked={store.proctoring.detectTabSwitch}
+                onChange={(e) => store.setProctoring({ detectTabSwitch: e.target.checked })}
+                className="rounded text-primary focus:ring-primary w-4 h-4"
+              />
+              <span className="text-sm font-semibold">Detect Tab Switches</span>
+            </label>
+          </fieldset>
+
+          <div className="rounded-xl border border-border bg-background p-4 space-y-2">
+            <div className="flex items-center gap-2">
+              <label htmlFor="assessment-camera-policy" className="block text-sm font-semibold text-foreground">
+                Camera selection
               </label>
-              <label className="flex items-center gap-3 p-3 rounded-xl border border-border bg-background cursor-pointer hover:bg-muted/30 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={store.proctoring.enforceFullscreen}
-                  onChange={(e) => store.setProctoring({ enforceFullscreen: e.target.checked })}
-                  className="rounded text-primary focus:ring-primary w-4 h-4"
-                />
-                <span className="text-sm font-semibold">Enforce Fullscreen</span>
-              </label>
-              <label className="flex items-center gap-3 p-3 rounded-xl border border-border bg-background cursor-pointer hover:bg-muted/30 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={store.proctoring.blockCopyPaste}
-                  onChange={(e) => store.setProctoring({ blockCopyPaste: e.target.checked })}
-                  className="rounded text-primary focus:ring-primary w-4 h-4"
-                />
-                <span className="text-sm font-semibold">Block Copy/Paste</span>
-              </label>
-              <label className="flex items-center gap-3 p-3 rounded-xl border border-border bg-background cursor-pointer hover:bg-muted/30 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={store.proctoring.detectTabSwitch}
-                  onChange={(e) => store.setProctoring({ detectTabSwitch: e.target.checked })}
-                  className="rounded text-primary focus:ring-primary w-4 h-4"
-                />
-                <span className="text-sm font-semibold">Detect Tab Switches</span>
-              </label>
+              <AssessmentSettingHelp name="Camera selection" align="start">
+                {store.proctoring.cameraSelectionPolicy === 'system_default'
+                  ? "The browser's default camera is used; students won't see a camera picker."
+                  : 'Students can choose an available camera before starting the assessment.'}
+              </AssessmentSettingHelp>
             </div>
-          )}
-          {store.proctoring.mode !== 'non_proctored' && store.proctoring.useCamera && (
-            <div className="rounded-xl border border-border bg-background p-4 space-y-2">
-              <div className="flex items-center gap-2">
-                <label htmlFor="assessment-camera-policy" className="block text-sm font-semibold text-foreground">
-                  Camera selection
-                </label>
-                <AssessmentSettingHelp name="Camera selection" align="start">
-                  {store.proctoring.cameraSelectionPolicy === 'system_default'
-                    ? "The browser's default camera is used; students won't see a camera picker."
-                    : 'Students can choose an available camera before starting the assessment.'}
-                </AssessmentSettingHelp>
-              </div>
-              <select
-                id="assessment-camera-policy"
-                value={store.proctoring.cameraSelectionPolicy || 'student_select'}
-                onChange={(event) => store.setProctoring({ cameraSelectionPolicy: event.target.value as ProctoringSettings['cameraSelectionPolicy'] })}
-                className="w-full max-w-xl rounded-lg border border-border bg-card px-3 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary"
-              >
-                <option value="student_select">Allow student to choose a camera</option>
-                <option value="system_default">Use only the system default camera</option>
-              </select>
-            </div>
-          )}
+            <select
+              id="assessment-camera-policy"
+              disabled={store.proctoring.mode === "non_proctored" || !store.proctoring.useCamera}
+              value={store.proctoring.cameraSelectionPolicy || 'student_select'}
+              onChange={(event) => store.setProctoring({ cameraSelectionPolicy: event.target.value as ProctoringSettings['cameraSelectionPolicy'] })}
+              className="disabled:opacity-60 w-full max-w-xl rounded-lg border border-border bg-card px-3 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary"
+            >
+              <option value="student_select">Allow student to choose a camera</option>
+              <option value="system_default">Use only the system default camera</option>
+            </select>
+          </div>
+
         </section>
 
         {/* Desktop Security & LockDown Browser */}
@@ -985,9 +880,6 @@ function AssessmentBuilder() {
                   <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                     <Laptop className="w-4 h-4 text-primary" />
                     Require CodeSkill LockDown App
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground uppercase tracking-wider">
-                      Desktop Kiosk
-                    </span>
                   </span>
                 }>
                   Students must launch this exam in the CodeSkill LockDown desktop app (Windows, macOS, Linux). Blocks screen sharing, OS shortcuts, second monitors, and unauthorized apps.
@@ -1005,53 +897,26 @@ function AssessmentBuilder() {
               </label>
             </div>
 
-            {/* One-Click Security Profiles Preset Selector */}
             {store.requireLockdown && (
-              <div className="p-3 rounded-xl border border-primary/20 bg-primary/5 space-y-3 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    One-Click Security Profiles
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">Select a baseline profile or customize toggles below</span>
+              <div className="space-y-2 rounded-xl border border-border p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <h3 id="assessment-security-profile" className="text-sm font-semibold">Security profile</h3>
+                  <p className="text-xs text-muted-foreground">Choose a preset or customize the settings below.</p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => applySecurityProfile("STANDARD_CLASSROOM_QUIZ")}
-                    className={`p-3 rounded-lg border text-left text-xs transition-all cursor-pointer ${
-                      store.allowCalculators && store.allowScratchpad && store.allowVirtualMachine && !store.requireCloseOtherApps
-                        ? "border-primary bg-primary/10 text-primary font-bold shadow-xs"
-                        : "border-border bg-background hover:bg-muted/50 text-foreground"
-                    }`}
-                  >
-                    <div className="font-semibold text-xs mb-1">Standard Quiz</div>
-                    <div className="text-[11px] text-muted-foreground line-clamp-2">In-dock tools & whiteboard allowed, VDI enabled.</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applySecurityProfile("PROCTORED_MIDTERM_FINAL")}
-                    className={`p-3 rounded-lg border text-left text-xs transition-all cursor-pointer ${
-                      store.allowCalculators && store.allowScratchpad && !store.allowVirtualMachine && store.requireCloseOtherApps
-                        ? "border-primary bg-primary/10 text-primary font-bold shadow-xs"
-                        : "border-border bg-background hover:bg-muted/50 text-foreground"
-                    }`}
-                  >
-                    <div className="font-semibold text-xs mb-1">Proctored Midterm</div>
-                    <div className="text-[11px] text-muted-foreground line-clamp-2">Tools allowed, third-party apps closed, VM blocked.</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applySecurityProfile("HIGH_STAKES_CERTIFICATION")}
-                    className={`p-3 rounded-lg border text-left text-xs transition-all cursor-pointer ${
-                      !store.allowCalculators && !store.allowScratchpad && !store.allowVirtualMachine && store.requireCloseOtherApps
-                        ? "border-primary bg-primary/10 text-primary font-bold shadow-xs"
-                        : "border-border bg-background hover:bg-muted/50 text-foreground"
-                    }`}
-                  >
-                    <div className="font-semibold text-xs mb-1">High-Stakes Strict</div>
-                    <div className="text-[11px] text-muted-foreground line-clamp-2">Zero dock tools, VM blocked, forensic watermark.</div>
-                  </button>
+                <div role="group" aria-labelledby="assessment-security-profile" className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {([
+                    { id: "STANDARD_CLASSROOM_QUIZ", label: "Standard Quiz", description: "Calculator, scratchpad, and virtual machines allowed.", selected: store.allowCalculators && store.allowScratchpad && store.allowVirtualMachine && store.requireCloseOtherApps },
+                    { id: "PROCTORED_MIDTERM_FINAL", label: "Proctored Midterm", description: "Calculator and scratchpad allowed. Virtual machines blocked.", selected: store.allowCalculators && store.allowScratchpad && !store.allowVirtualMachine && store.requireCloseOtherApps },
+                    { id: "HIGH_STAKES_CERTIFICATION", label: "High-Stakes Strict", description: "Dock tools and virtual machines blocked. Watermark enabled.", selected: !store.allowCalculators && !store.allowScratchpad && !store.allowVirtualMachine && store.requireCloseOtherApps && store.enableForensicWatermark },
+                  ] as const).map(({ id, label, description, selected }) => (
+                    <button key={id} type="button" aria-pressed={selected} onClick={() => applySecurityProfile(id)} className={choiceClass}>
+                      <span className="min-w-0 flex-1">
+                        <span className={`block text-sm font-semibold ${selected ? "text-primary" : ""}`}>{label}</span>
+                        <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{description}</span>
+                      </span>
+                      <CheckCircle2 aria-hidden="true" className={`mt-0.5 size-4 shrink-0 text-primary ${selected ? "" : "invisible"}`} />
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -1064,9 +929,6 @@ function AssessmentBuilder() {
                     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                       <Monitor className="w-4 h-4 text-amber-500" />
                       Allow Virtual Machines (University VDI Labs)
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 uppercase tracking-wider">
-                        Lab Override
-                      </span>
                     </span>
                   }>
                     Enable only if students are taking this exam on university Citrix, VMware, or cloud-hosted virtual lab computers.
@@ -1095,9 +957,6 @@ function AssessmentBuilder() {
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                         <Calculator className="w-4 h-4 text-amber-500" />
                         Allow In-Dock Scientific Calculator
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 uppercase tracking-wider">
-                          Allowed Tool
-                        </span>
                       </span>
                     }>
                       Permit candidates to open the in-app scientific calculator from the bottom utility dock without external windows.
@@ -1122,9 +981,6 @@ function AssessmentBuilder() {
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                         <FileText className="w-4 h-4 text-sky-500" />
                         Allow In-Dock Rough Scratchpad
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 uppercase tracking-wider">
-                          Rough Pad
-                        </span>
                       </span>
                     }>
                       Permit candidates to draft notes and rough work on a sandboxed whiteboard directly from the utility dock.
@@ -1149,9 +1005,6 @@ function AssessmentBuilder() {
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                         <BookOpen className="w-4 h-4 text-emerald-500" />
                         Allow Reference Document
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase tracking-wider">
-                          Reference PDF
-                        </span>
                       </span>
                     }>
                       Enable an in-dock viewer for candidates to consult approved reference literature, formula sheets, or cheat sheets.
@@ -1170,28 +1023,25 @@ function AssessmentBuilder() {
                 </div>
 
                 {/* Approved Reference Material PDF URL (shown when allowReferenceDoc is true) */}
-                {store.allowReferenceDoc && (
-                  <div className="p-3 rounded-xl border border-border bg-background/50 space-y-2 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
-                    <AssessmentSettingHelp name="Approved Reference PDF URL" label={
-                      <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
-                        <BookOpen className="w-4 h-4 text-emerald-500" />
-                        Approved Reference PDF URL
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase tracking-wider">
-                          In-App Viewer
-                        </span>
-                      </span>
-                    }>
-                      URL to an approved reference PDF document (e.g. formula sheet, code reference). Accessible in a sandboxed dock viewer.
-                    </AssessmentSettingHelp>
-                    <input
-                      type="url"
-                      value={store.referencePdfUrl}
-                      onChange={(e) => store.setReferencePdfUrl(e.target.value)}
-                      placeholder="https://.../reference-sheet.pdf"
-                      className="w-full bg-background border border-border rounded-xl px-3.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
-                    />
-                  </div>
-                )}
+                <div className="p-3 rounded-xl border border-border bg-background/50 space-y-2 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
+                  <AssessmentSettingHelp name="Approved Reference PDF URL" label={
+                    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
+                      <BookOpen className="w-4 h-4 text-emerald-500" />
+                      Approved Reference PDF URL
+                    </span>
+                  }>
+                    URL to an approved reference PDF document (e.g. formula sheet, code reference). Accessible in a sandboxed dock viewer.
+                  </AssessmentSettingHelp>
+                  <input
+                    type="url"
+                    aria-label="Approved reference PDF URL"
+                    disabled={!store.allowReferenceDoc}
+                    value={store.referencePdfUrl}
+                    onChange={(e) => store.setReferencePdfUrl(e.target.value)}
+                    placeholder="https://.../reference-sheet.pdf"
+                    className="disabled:opacity-60 w-full bg-background border border-border rounded-xl px-3.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-primary"
+                  />
+                </div>
 
                 {/* Proctor Emergency Quit Password */}
                 <div className="p-3 rounded-xl border border-border bg-background/50 space-y-2 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
@@ -1199,9 +1049,6 @@ function AssessmentBuilder() {
                     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                       <KeyRound className="w-4 h-4 text-rose-500" />
                       Proctor Quit Password
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 uppercase tracking-wider">
-                        Emergency Exit
-                      </span>
                     </span>
                   }>
                     Optional password required by invigilators/proctors to unlock and exit LockDown before student submission.
@@ -1222,9 +1069,6 @@ function AssessmentBuilder() {
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                         <ShieldCheck className="w-4 h-4 text-emerald-500" />
                         Close Other Applications Before Exam
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase tracking-wider">
-                          Pre-Exam Gate
-                        </span>
                       </span>
                     }>
                       Scans and requires students to close third-party desktop applications before fullscreen lockdown engages.
@@ -1249,9 +1093,6 @@ function AssessmentBuilder() {
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                         <FileText className="w-4 h-4 text-indigo-500" />
                         Allow Spellcheck & AI Writing Tools
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 uppercase tracking-wider">
-                          Input Hygiene
-                        </span>
                       </span>
                     }>
                       When disabled, OS dictionary lookups, spellcheck squiggles, and autocorrect are strictly suppressed.
@@ -1276,9 +1117,6 @@ function AssessmentBuilder() {
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                         <Search className="w-4 h-4 text-amber-500" />
                         Allow Find on Page (Ctrl / Cmd + F)
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 uppercase tracking-wider">
-                          Search
-                        </span>
                       </span>
                     }>
                       Allow candidates to search text in long question statements or problem descriptions.
@@ -1302,9 +1140,6 @@ function AssessmentBuilder() {
                     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                       <Globe className="w-4 h-4 text-blue-500" />
                       Allowed External URL Patterns
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 uppercase tracking-wider">
-                        URL Allowlist
-                      </span>
                     </span>
                   }>
                     Comma-separated domain patterns candidates can navigate to during the exam (e.g. docs.python.org, en.cppreference.com).
@@ -1331,9 +1166,6 @@ function AssessmentBuilder() {
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                         <Camera className="w-4 h-4 text-purple-500" />
                         Periodic Screen Capture Snapshots
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 uppercase tracking-wider">
-                          Proctor Audit
-                        </span>
                       </span>
                     }>
                       Periodically logs lightweight webview viewport captures during testing for academic integrity review.
@@ -1358,9 +1190,6 @@ function AssessmentBuilder() {
                       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-foreground">
                         <Fingerprint className="w-4 h-4 text-emerald-500" />
                         Enable Subtle Forensic Screen Watermark
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase tracking-wider">
-                          Anti-Leak
-                        </span>
                       </span>
                     }>
                       Renders a high-DPI, low-opacity forensic canvas pattern encoding candidate and session identifiers to deter and trace smartphone screen photography.
@@ -1700,17 +1529,13 @@ function AssessmentBuilder() {
 
           {store.lockQuestionsSequentially && (
             <div className="rounded-xl border border-border bg-card p-3">
-              <div className="flex items-center gap-2">
-                <label htmlFor="question-time-limit" className="block text-sm font-bold text-foreground">
-                  Per-question time limit
-                </label>
-                <AssessmentSettingHelp name="Per-question time limit" align="start">
-                  Optional. When enabled, the student automatically moves to the next question when time expires. The overall assessment timer still submits the attempt at its deadline.
-                </AssessmentSettingHelp>
-              </div>
+              <label htmlFor="question-time-limit" className="block text-sm font-bold text-foreground">
+                Per-question time limit
+              </label>
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <input
                   id="question-time-limit"
+                  aria-describedby="question-time-limit-summary question-time-limit-help"
                   type="number"
                   min={0}
                   max={3600}
@@ -1721,12 +1546,15 @@ function AssessmentBuilder() {
                   )}
                   className="w-32 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                 />
-                <span className="text-xs text-muted-foreground">
+                <span id="question-time-limit-summary" className="text-xs text-muted-foreground">
                   {store.questionTimeLimitSeconds > 0
                     ? `${Math.floor(store.questionTimeLimitSeconds / 60)}m ${store.questionTimeLimitSeconds % 60}s per question`
                     : "0 = no per-question limit"}
                 </span>
               </div>
+              <p id="question-time-limit-help" className="mt-2 max-w-prose text-xs leading-relaxed text-muted-foreground">
+                When a question’s time runs out, the student moves to the next question automatically. The assessment still submits at its overall deadline.
+              </p>
             </div>
           )}
 

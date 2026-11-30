@@ -107,15 +107,44 @@ it("opens and closes setting help independently of its checkbox and proctoring m
   fireEvent.click(help);
   expect(description).not.toBeVisible();
 
-  const fullyProctored = screen.getByRole("button", { name: /Fully Proctored/ });
-  const partialProctored = screen.getByRole("button", { name: /Partial Proctored/ });
-  fireEvent.click(screen.getByLabelText("Partial Proctored details"));
-  expect(screen.getByText(/Manual submission guaranteed/)).toBeVisible();
+  const fullyProctored = screen.getByRole("button", { name: /fully proctored/i });
+  const partialProctored = screen.getByRole("button", { name: /partially proctored/i });
+  const nonProctored = screen.getByRole("button", { name: /non-proctored/i });
+  const penalty = screen.getByRole("spinbutton", { name: "Marks deducted per violation" });
+  const camera = screen.getByRole("combobox", { name: "Camera selection" });
   expect(fullyProctored).toHaveAttribute("aria-pressed", "true");
   expect(partialProctored).toHaveAttribute("aria-pressed", "false");
+  expect(penalty).toBeDisabled();
 
   fireEvent.click(partialProctored);
   expect(partialProctored).toHaveAttribute("aria-pressed", "true");
+  expect(fullyProctored).toHaveAttribute("aria-pressed", "false");
+  expect(penalty).toBeEnabled();
+  expect(camera).toBeEnabled();
+
+  fireEvent.click(nonProctored);
+  expect(nonProctored).toHaveAttribute("aria-pressed", "true");
+  expect(partialProctored).toHaveAttribute("aria-pressed", "false");
+  expect(penalty).toBeDisabled();
+  expect(camera).toBeDisabled();
+  expect(camera).toBeVisible();
+});
+
+it("selects each security preset, including Standard Quiz", async () => {
+  jest.mocked(adminAssessmentsAPI.getById).mockResolvedValue({ data: { assessment } });
+  render(<Page />);
+
+  const standard = await screen.findByRole("button", { name: /Standard Quiz/ });
+  const midterm = screen.getByRole("button", { name: /Proctored Midterm/ });
+  const strict = screen.getByRole("button", { name: /High-Stakes Strict/ });
+  const presets = [standard, midterm, strict];
+
+  for (const preset of [strict, standard, midterm]) {
+    fireEvent.click(preset);
+    for (const option of presets) {
+      expect(option).toHaveAttribute("aria-pressed", String(option === preset));
+    }
+  }
 });
 
 it("highlights the current section when scrolling or choosing a section link", async () => {

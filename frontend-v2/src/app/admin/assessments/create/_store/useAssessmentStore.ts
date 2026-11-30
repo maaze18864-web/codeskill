@@ -140,6 +140,16 @@ const defaultProctoring: ProctoringSettings = {
   autoSubmitOnViolation: true,
 };
 
+let nextSectionId = 0;
+
+export function defaultSectionTitle(index: number): string {
+  let letters = "";
+  for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
+    letters = String.fromCharCode(65 + ((value - 1) % 26)) + letters;
+  }
+  return `Section ${letters}`;
+}
+
 export const useAssessmentStore = create<AssessmentStore>((set) => ({
   title: '',
   code: `EXAM-${Date.now().toString().slice(-4)}`,
@@ -305,8 +315,8 @@ export const useAssessmentStore = create<AssessmentStore>((set) => ({
 
   addSection: () => set((state) => ({
     sections: [...state.sections, {
-      id: `sec-${Date.now()}`,
-      title: `Section ${String.fromCharCode(65 + state.sections.length)}`,
+      id: `sec-${Date.now()}-${nextSectionId++}`,
+      title: defaultSectionTitle(state.sections.length),
       description: '',
       order: state.sections.length,
       timeLimit: 0,
@@ -318,9 +328,23 @@ export const useAssessmentStore = create<AssessmentStore>((set) => ({
     sections: state.sections.map(s => s.id === id ? { ...s, ...updates } : s)
   })),
 
-  removeSection: (id) => set((state) => ({
-    sections: state.sections.filter(s => s.id !== id)
-  })),
+  removeSection: (id) => set((state) => {
+    if (!state.sections.some(section => section.id === id)) return state;
+
+    const sections: AssessmentSection[] = [];
+    for (const [previousIndex, section] of state.sections.entries()) {
+      if (section.id === id) continue;
+      const order = sections.length;
+      const hasDefaultTitle = section.title === defaultSectionTitle(previousIndex)
+        || section.title === defaultSectionTitle(section.order);
+      sections.push({
+        ...section,
+        order,
+        title: hasDefaultTitle ? defaultSectionTitle(order) : section.title,
+      });
+    }
+    return { sections };
+  }),
 
   addQuestionToSection: (sectionId, q) => set((state) => ({
     sections: state.sections.map(s => {

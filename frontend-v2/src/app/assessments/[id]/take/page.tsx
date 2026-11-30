@@ -315,6 +315,14 @@ function AssessmentAttempt({ id }: { id: string }) {
   const [attestedSessionId, setAttestedSessionId] = useState<string | undefined>(undefined);
   const launchRequest = useRef<{ id: string; promise: ReturnType<typeof consumeLockdownLaunchToken> } | null>(null);
 
+  const requiresLockdown = Boolean(
+    requireLockdown ||
+    securityPolicy?.requireSEB ||
+    securityPolicy?.requireLockdown ||
+    securityPolicy?.secureExamMode === "STRICT" ||
+    securityPolicy?.secureExamMode === "STANDARD"
+  );
+
   const mediaRequirements = useMemo(
     () => resolveAssessmentMediaRequirements(null, proctoring, securityPolicy),
     [proctoring, securityPolicy]
@@ -927,7 +935,7 @@ function AssessmentAttempt({ id }: { id: string }) {
       }
 
       // Ensure native CodeSkill LockDown attestation session is initialized and valid before starting attempt
-      if (isLockdownClient() && (!isLockdownActive || !attestedSessionId)) {
+      if (requiresLockdown && isLockdownClient() && (!isLockdownActive || !attestedSessionId)) {
         console.info("[LockDown Start] Initializing native LockDown attestation for assessment:", id);
         try {
           const attestRes = await initializeLockdownAttestation(api, id, !isWindowsLockdownClient());
@@ -946,7 +954,7 @@ function AssessmentAttempt({ id }: { id: string }) {
         }
       }
 
-      if (isWindowsLockdownClient()) {
+      if (requiresLockdown && isWindowsLockdownClient()) {
         try {
           await engageOsKiosk({
             proctoringEnabled: proctoring?.mode !== "non_proctored",
@@ -2711,14 +2719,6 @@ function AssessmentAttempt({ id }: { id: string }) {
     );
   }
 
-  const requiresLockdown = Boolean(
-    requireLockdown ||
-    securityPolicy?.requireSEB ||
-    securityPolicy?.requireLockdown ||
-    securityPolicy?.secureExamMode === "STRICT" ||
-    securityPolicy?.secureExamMode === "STANDARD"
-  );
-
   if (!isLoadingSettings && !settingsError && requiresLockdown && !isLockdownClient()) {
     return <LockdownLaunchGate examId={id} examTitle={assessmentTitle} />;
   }
@@ -2740,7 +2740,7 @@ function AssessmentAttempt({ id }: { id: string }) {
   }
 
   // Pre-Exam Interactive Background Apps Blocker Gate (must pass before attempt starts)
-  if (!isLoadingSettings && !settingsError && isLockdownClient() && isMediaGatePassed && !isAppsGatePassed) {
+  if (!isLoadingSettings && !settingsError && requiresLockdown && isLockdownClient() && isMediaGatePassed && !isAppsGatePassed) {
     return (
       <LockdownAppBlockerGate
         assessmentId={id}
@@ -2845,7 +2845,7 @@ function AssessmentAttempt({ id }: { id: string }) {
 
   if (isLoading || loadedAssessmentId !== id || !currentQ) {
     return (
-      <LockdownRouteGuard assessmentId={id} allowedUrlPatterns={allowedUrlPatterns} allowFindOnPage={allowFindOnPage} accommodations={accommodations}>
+      <LockdownRouteGuard assessmentId={id} requiresLockdown={requiresLockdown} allowedUrlPatterns={allowedUrlPatterns} allowFindOnPage={allowFindOnPage} accommodations={accommodations}>
         <SafeExamBrowser
           isEnabled={!isLoadingSettings && !isSubmitting}
           requireFullscreen={proctoring?.enforceFullscreen !== false && !isLockdownClient()}
@@ -2902,6 +2902,7 @@ function AssessmentAttempt({ id }: { id: string }) {
   return (
     <LockdownRouteGuard
       assessmentId={id}
+      requiresLockdown={requiresLockdown}
       allowedUrlPatterns={allowedUrlPatterns}
       allowFindOnPage={allowFindOnPage}
       accommodations={accommodations}

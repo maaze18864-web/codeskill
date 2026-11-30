@@ -886,7 +886,7 @@ export default function AssessmentBriefing({ id, adminPreview = false }: {
         </div>
       </div>
 
-      {!adminPreview && isLockdownClient() && !isAppsGatePassed && (
+      {!adminPreview && requiresLockdown && isLockdownClient() && !isAppsGatePassed && (
         <LockdownAppBlockerGate
           requireCloseOtherApps={assessment?.requireCloseOtherApps !== false}
           onReady={() => setIsAppsGatePassed(true)}

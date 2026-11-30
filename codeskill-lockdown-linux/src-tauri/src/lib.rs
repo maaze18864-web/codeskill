@@ -10,6 +10,7 @@ pub mod system_dock;
 use attestation::AttestationState;
 use offline_vault::OfflineVaultState;
 use permissions_onboarding::StartupPermissionsState;
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub mod config {
@@ -413,10 +414,18 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             target.getAttribute('data-allow-local-clipboard') === 'true'
         );
 
-        // Block Ctrl/Cmd combinations
-        if (isCtrl || isMeta) {
+        // Block Ctrl/Cmd/Meta/Alt combinations that can escape the exam
+        // (browser/OS tab switching, new tab/window, close, reload, address bar access, devtools).
+        if (isCtrl || isMeta || isAlt) {
             var lowerKey = key.toLowerCase();
-            if (['u', 's', 'p', 'r', 'w', 't', 'n', 'i', 'j'].indexOf(lowerKey) !== -1) {
+            var blockedBrowserKeys = ['u', 's', 'p', 'r', 'w', 't', 'n', 'i', 'j', 'l'];
+            if (blockedBrowserKeys.indexOf(lowerKey) !== -1) {
+                e.preventDefault();
+                e.stopPropagation();
+                return false;
+            }
+            // Block Ctrl/Cmd/Alt+Tab (forward), Ctrl/Cmd/Alt+Shift+Tab (reverse), Escape, F4 (Alt+Esc).
+            if (key === 'Tab' || key === 'Escape' || key === 'F4') {
                 e.preventDefault();
                 e.stopPropagation();
                 return false;
@@ -427,13 +436,6 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 e.stopPropagation();
                 return false;
             }
-        }
-
-        // Block Alt+Tab, Alt+Esc, Alt+F4
-        if (isAlt && (key === 'Tab' || key === 'Escape' || key === 'F4' || code === 9 || code === 27 || code === 115)) {
-            e.preventDefault();
-            e.stopPropagation();
-            return false;
         }
     }, true);
 
@@ -868,6 +870,10 @@ pub fn run() {
     flight_recorder::init_flight_recorder();
 
     let app = tauri::Builder::default()
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(window) = app.get_webview_window("exam-kiosk") {
                 let _ = window.set_focus();
@@ -942,9 +948,9 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|_window, event| {
+        .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event {
-                kiosk_os::reassert_os_kiosk();
+                kiosk_os::reassert_os_kiosk(&window);
             }
         })
         .invoke_handler(tauri::generate_handler![

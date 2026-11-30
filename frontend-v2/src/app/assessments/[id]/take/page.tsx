@@ -910,7 +910,7 @@ function AssessmentAttempt({ id }: { id: string }) {
     startAttemptRequestedRef.current = true;
     setIsLoading(true);
     try {
-      if (mediaRequirements.requireCamera && !getAssessmentFaceReference(id)) {
+      if (mediaRequirements.requireCamera && !getAssessmentFaceReference(id) && compactLockdown) {
         console.warn("[LockDown Start] Missing face reference in LockDown session; redirecting to briefing page /assessments/" + id);
         if (isLockdownClient()) {
           router.replace(`/assessments/${id}`);

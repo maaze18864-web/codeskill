@@ -83,7 +83,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const token = authStorage.getAccessToken();
       if (!token) {
         setUser(null);
+        return;
       }
+      authAPI
+        .getMe()
+        .then((res) => setUser(res.data.user))
+        .catch(() => {
+          authStorage.clearTokens();
+          setUser(null);
+        });
     };
     window.addEventListener("codeskill:session-expired", clearSession);
     window.addEventListener(AUTH_CHANGED_EVENT, handleAuthChanged);

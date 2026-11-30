@@ -7,6 +7,7 @@ import { ShieldAlert, Maximize, AlertTriangle, VideoOff, MicOff, RefreshCw, Load
 import { toast } from 'react-hot-toast';
 import api from '@/config/api';
 import { pacingTelemetry } from '@/lib/pacing-telemetry';
+import { authorizeLocalClipboardCopy } from '@/lib/lockdown-bridge';
 import ForensicWatermarkOverlay from './ForensicWatermarkOverlay';
 
 interface SafeExamBrowserProps {
@@ -404,6 +405,8 @@ export default function SafeExamBrowser({
         e.preventDefault();
         e.stopPropagation();
         toast.error('Clipboard actions are disabled outside the code editor.');
+      } else if (e.type === 'copy' || e.type === 'cut') {
+        authorizeLocalClipboardCopy();
       }
     };
     document.addEventListener('copy', handleClipboardEvent, { capture: true });

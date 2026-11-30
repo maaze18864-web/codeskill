@@ -1,7 +1,7 @@
 jest.mock('@nestjs/typeorm', () => ({ InjectRepository: () => () => {} }));
 jest.mock('../redis/otp.service', () => ({ OtpService: class {} }));
 
-import { UnauthorizedException, BadRequestException } from '@nestjs/common';
+import { UnauthorizedException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { validateSync } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import * as bcrypt from 'bcryptjs';
@@ -10,6 +10,70 @@ import { AdminLoginDto, ResetPasswordDto } from './dto/auth.dto';
 import { User } from '../database/entities/user.entity';
 
 const correctPassword = 'fixture-only-admin-credential';
+
+describe('Windows development LockDown launch', () => {
+  const student = {
+    id: 'fixture-student',
+    role: 'student',
+    isActive: true,
+    tokenVersion: 2,
+  };
+  const ip = '127.0.0.1';
+  const issueTokens = jest.fn().mockResolvedValue({
+    token: 'desktop-access',
+    refreshToken: 'desktop-refresh',
+  });
+  const grants = new Map<string, string>();
+  const redis = {
+    set: jest.fn(async (key: string, value: string) => grants.set(key, value)),
+    getdel: jest.fn(async (key: string) => {
+      const value = grants.get(key);
+      grants.delete(key);
+      return value;
+    }),
+  };
+  const service = new AuthService(
+    { findOneBy: async () => student } as never,
+    {} as never,
+    { get: jest.fn() } as never,
+    { issueTokens } as never,
+    {} as never,
+    { getClient: () => redis } as never,
+  );
+
+  beforeEach(() => {
+    jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: 'development' });
+    grants.clear();
+    jest.clearAllMocks();
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('binds the launch to one assessment and exchanges it once under concurrent requests', async () => {
+    const { code } = await service.createLockdownDevelopmentLaunch(student.id, 'exam-1', ip);
+    expect(redis.set).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'EX', 90);
+    await expect(service.exchangeLockdownDevelopmentLaunch('exam-2', code, ip))
+      .rejects.toBeInstanceOf(UnauthorizedException);
+    const results = await Promise.allSettled([
+      service.exchangeLockdownDevelopmentLaunch('exam-1', code, ip),
+      service.exchangeLockdownDevelopmentLaunch('exam-1', code, ip),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(issueTokens).toHaveBeenCalledTimes(1);
+    expect(results.find((result) => result.status === 'fulfilled')).toMatchObject({
+      value: { token: 'desktop-access', refreshToken: 'desktop-refresh' },
+    });
+  });
+
+  it('rejects non-loopback requests and production requests', async () => {
+    await expect(service.createLockdownDevelopmentLaunch(student.id, 'exam-1', '192.0.2.1'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    process.env.NODE_ENV = 'production';
+    await expect(service.createLockdownDevelopmentLaunch(student.id, 'exam-1', ip))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(redis.set).not.toHaveBeenCalled();
+  });
+});
 
 describe('Admin password authentication security', () => {
   let admin: User;

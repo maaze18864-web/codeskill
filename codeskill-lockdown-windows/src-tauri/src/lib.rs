@@ -12,18 +12,59 @@ use offline_vault::OfflineVaultState;
 use permissions_onboarding::StartupPermissionsState;
 use tauri::{AppHandle, Emitter, Manager};
 
+const WINDOWS_DEVELOPMENT: bool = cfg!(all(target_os = "windows", feature = "windows-development"));
+
+fn is_loopback_portal(url: &url::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
+}
+
 pub mod config {
     use std::sync::RwLock;
 
     static DYNAMIC_ORIGIN: RwLock<Option<String>> = RwLock::new(None);
 
     pub fn set_runtime_origin(origin: &str) {
-        let trimmed = origin.trim().trim_end_matches('/');
-        if !trimmed.is_empty() && (trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        if let Some(origin) = launch_origin(origin) {
             if let Ok(mut lock) = DYNAMIC_ORIGIN.write() {
-                *lock = Some(trimmed.to_string());
+                *lock = Some(origin);
             }
         }
+    }
+
+    // Only the matching build accepts the development protocol. Its origin is
+    // pinned to loopback, and the protocol cannot supply paths or credentials.
+    pub fn launch_origin(origin: &str) -> Option<String> {
+        let url = url::Url::parse(origin).ok()?;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+
+        let serialized = url.origin().ascii_serialization();
+        if super::WINDOWS_DEVELOPMENT {
+            return super::is_loopback_portal(&url).then_some(serialized);
+        }
+
+        let host = url.host_str()?;
+        let configured = option_env!("FRONTEND_ORIGIN")
+            .and_then(|value| url::Url::parse(value).ok());
+        let trusted = (url.scheme() == "https"
+            && (matches!(host, "codeskill.com" | "codeskill.novaserve.cloud")
+                || host.ends_with(".codeskill.com")
+                || host.ends_with(".novaserve.cloud")))
+            || configured.is_some_and(|portal| portal.origin() == url.origin());
+        trusted.then_some(serialized)
+    }
+
+    #[tauri::command]
+    pub fn is_windows_development_build() -> bool {
+        super::WINDOWS_DEVELOPMENT
     }
 
     #[tauri::command]
@@ -33,21 +74,19 @@ pub mod config {
                 return origin.clone();
             }
         }
+        if super::WINDOWS_DEVELOPMENT {
+            return option_env!("FRONTEND_ORIGIN")
+                .and_then(launch_origin)
+                .unwrap_or_else(|| "http://localhost:3000".to_string());
+        }
         option_env!("FRONTEND_ORIGIN")
             .map(|s| s.to_string())
             .or_else(|| std::env::var("FRONTEND_ORIGIN").ok())
             .or_else(|| std::env::var("NEXT_PUBLIC_SITE_URL").ok())
-            .unwrap_or_else(|| "http://localhost:3000".to_string())
+            .unwrap_or_else(|| "https://codeskill.com".to_string())
     }
 }
 pub use config::{get_frontend_origin, set_runtime_origin};
-
-#[derive(Clone, serde::Serialize)]
-struct DeepLinkPayload {
-    #[serde(rename = "examId")]
-    exam_id: String,
-    token: Option<String>,
-}
 
 #[tauri::command]
 fn consume_pending_launch_url(app: AppHandle) -> Option<String> {
@@ -57,7 +96,7 @@ fn consume_pending_launch_url(app: AppHandle) -> Option<String> {
     } else {
         None
     };
-    if url.is_some() && permissions_onboarding::is_onboarding_needed(&app) {
+    if !WINDOWS_DEVELOPMENT && url.is_some() && permissions_onboarding::is_onboarding_needed(&app) {
         security::log_diagnostic_entry(
             "INFO",
             "DEEP_LINK",
@@ -74,27 +113,36 @@ fn consume_pending_launch_url(app: AppHandle) -> Option<String> {
             frontend_origin.trim_end_matches('/')
         ));
     }
-    if let Some(ref resolved) = url {
-        security::log_diagnostic_entry(
-            "INFO",
-            "DEEP_LINK",
-            &format!("consume_pending_launch_url: delivering {}", resolved),
-        );
-    }
     url
 }
 
 fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
+    if cfg!(target_os = "windows") && kiosk_os::is_kiosk_active() {
+        return;
+    }
+
     let clean_url = url_str.trim().trim_matches('"').trim_matches('\'');
-    security::log_diagnostic_entry("INFO", "DEEP_LINK", &format!("Received deep-link URL: {}", clean_url));
     // Expected format: codeskill-exam://start?examId={id}&token={token}&origin={origin} or codeskill-lockdown://system-check?origin={origin}
     if let Ok(parsed) = url::Url::parse(clean_url) {
-        // Extract origin from query parameters if present
-        for (k, v) in parsed.query_pairs() {
-            if k == "origin" || k == "frontendOrigin" || k == "baseUrl" {
-                config::set_runtime_origin(&v);
-            }
+        let expected_scheme = if WINDOWS_DEVELOPMENT {
+            parsed.scheme() == "codeskill-exam-dev"
+        } else {
+            matches!(parsed.scheme(), "codeskill-exam" | "codeskill-lockdown")
+        };
+        if !expected_scheme {
+            return;
         }
+        let suggested_origin = parsed.query_pairs().find_map(|(key, value)| {
+            matches!(key.as_ref(), "origin" | "frontendOrigin" | "baseUrl").then_some(value)
+        });
+        let fallback_origin = get_frontend_origin();
+        let Some(frontend_origin) = config::launch_origin(
+            suggested_origin.as_deref().unwrap_or(&fallback_origin),
+        ) else {
+            security::log_diagnostic_entry("WARN", "DEEP_LINK", "Rejected untrusted portal origin");
+            return;
+        };
+        config::set_runtime_origin(&frontend_origin);
 
         let is_system_check = parsed.host_str() == Some("system-check")
             || parsed.path() == "/system-check"
@@ -118,7 +166,7 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
                 {
                     let startup_state = app.state::<StartupPermissionsState>();
                     if let Ok(mut pending) = startup_state.pending_launch_url.lock() {
-                        *pending = Some(target_url.clone());
+                        *pending = None;
                     };
                 }
 
@@ -126,7 +174,6 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
                     let _ = window.navigate(target_url_obj);
                 }
 
-                let _ = window.emit("exam:system-check-launch", ());
             }
             return;
         }
@@ -139,11 +186,20 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
         for (k, v) in parsed.query_pairs() {
             match k.as_ref() {
                 "examId" | "assessmentId" => exam_id = Some(v.to_string()),
-                "token" | "lockdownToken" => token = Some(v.to_string()),
+                "token" | "lockdownToken" if !WINDOWS_DEVELOPMENT => token = Some(v.to_string()),
+                "code" if WINDOWS_DEVELOPMENT => token = Some(v.to_string()),
                 "useCamera" => use_camera = v != "0",
                 "useMic" => use_mic = v == "1",
                 _ => {}
             }
+        }
+
+        if WINDOWS_DEVELOPMENT && !token.as_ref().is_some_and(|code| {
+            code.len() == 43
+                && code.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        }) {
+            security::log_diagnostic_entry("WARN", "DEEP_LINK", "Rejected missing or invalid local launch code");
+            return;
         }
 
         if exam_id.is_none() {
@@ -158,13 +214,13 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
         }
 
         if let Some(id) = exam_id {
-            if !id.trim().is_empty() {
-                let frontend_origin = get_frontend_origin();
-                let base_url = format!("{}/assessments/{}/take", frontend_origin.trim_end_matches('/'), id.trim());
+            if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_') {
+                let base_url = format!("{frontend_origin}/assessments/{id}/take");
                 let target_url = match &token {
                     Some(tok) => {
                         let encoded: String = url::form_urlencoded::byte_serialize(tok.as_bytes()).collect();
-                        format!("{}?lockdownToken={}", base_url, encoded)
+                        let credential = if WINDOWS_DEVELOPMENT { "lockdownCode" } else { "lockdownToken" };
+                        format!("{base_url}?desktopLaunch={}#{credential}={encoded}", uuid::Uuid::new_v4())
                     }
                     None => base_url,
                 };
@@ -201,7 +257,7 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
                 );
 
                 // Check if one-time permissions onboarding is needed
-                if permissions_onboarding::is_onboarding_needed(app) {
+                if !WINDOWS_DEVELOPMENT && permissions_onboarding::is_onboarding_needed(app) {
                     let startup_state = app.state::<StartupPermissionsState>();
                     if let Ok(mut pending) = startup_state.pending_launch_url.lock() {
                         *pending = Some(target_url);
@@ -224,6 +280,11 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
                     return;
                 }
 
+                let startup_state = app.state::<StartupPermissionsState>();
+                if let Ok(mut pending) = startup_state.pending_launch_url.lock() {
+                    *pending = Some(target_url.clone());
+                }
+
                 // If onboarding already complete, lock assessment and proceed immediately
                 let att_state = app.state::<AttestationState>();
                 if let Ok(mut locked) = att_state.locked_assessment_id.lock() {
@@ -235,7 +296,6 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
                     app.clone(),
                     state_persistence::PersistedExamSessionPatch {
                         assessment_id: Some(id.clone()),
-                        auth_token: token.clone(),
                         portal_origin: Some(frontend_origin),
                         ..Default::default()
                     },
@@ -247,30 +307,15 @@ fn handle_deep_link_url(app: &AppHandle, url_str: &str) {
                     &format!("Deep link locked assessment: {}", id),
                 );
 
-                // Store pending launch URL so cold-start WebView can pull it deterministically
-                // if window.navigate / window.emit fired before index.html finished initializing.
-                {
-                    let startup_state = app.state::<StartupPermissionsState>();
-                    if let Ok(mut pending) = startup_state.pending_launch_url.lock() {
-                        *pending = Some(target_url.clone());
-                    };
-                }
-
                 if let Some(window) = app.get_webview_window("exam-kiosk") {
                     let _ = window.set_focus();
                     let _ = window.unminimize();
 
                     if let Ok(target_url_obj) = url::Url::parse(&target_url) {
+                        // A warm launch to the same assessment must load a fresh
+                        // document so token ingestion runs for the new launch.
                         let _ = window.navigate(target_url_obj);
                     }
-
-                    let _ = window.emit(
-                        "exam:deep-link-launch",
-                        DeepLinkPayload {
-                            exam_id: id,
-                            token,
-                        },
-                    );
                 }
             }
         }
@@ -701,10 +746,14 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 return true;
             }
 
-            if let Some(host) = url.host_str() {
-                if host == "tauri.localhost" || host.ends_with(".localhost") {
-                    return true;
-                }
+            if url.host_str() == Some("tauri.localhost") {
+                return true;
+            }
+
+            let on_portal = url::Url::parse(&config::get_frontend_origin())
+                .is_ok_and(|portal| portal.origin() == url.origin());
+            if WINDOWS_DEVELOPMENT && (!is_loopback_portal(url) || !on_portal) {
+                return false;
             }
 
             // 2. Check if locked assessment is set
@@ -720,14 +769,16 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
                 // Allow exam-taking route and its subpaths for this assessment, or onboarding/diagnostic
                 let assessment_prefix = format!("/assessments/{}", assessment_id);
-                if path.starts_with(&assessment_prefix)
+                let same_assessment = path == assessment_prefix
+                    || path.strip_prefix(&assessment_prefix).is_some_and(|suffix| suffix.starts_with('/'));
+                if on_portal && (same_assessment
                     || path == "/login"
                     || path.starts_with("/auth/")
                     || path.starts_with("/(auth)/")
                     || path == "/lockdown-startup-permissions"
                     || path == "/lockdown-system-check"
                     || path.starts_with("/_next/")
-                    || path.starts_with("/api/")
+                    || path.starts_with("/api/"))
                 {
                     return true;
                 }
@@ -770,7 +821,7 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 security::log_diagnostic_entry(
                     "WARN",
                     "SECURITY",
-                    &format!("External URL navigation blocked by URL filter: {}", url_str),
+                    "External URL navigation blocked by URL filter",
                 );
                 return false;
             }
@@ -792,7 +843,9 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                     "SECURITY",
                     &format!("General website navigation blocked inside CodeSkill LockDown: {}", path),
                 );
-                kiosk_os::exit_lockdown_app(webview.app_handle().clone());
+                if !cfg!(target_os = "windows") || !kiosk_os::is_kiosk_active() {
+                    kiosk_os::exit_lockdown_app(webview.app_handle().clone());
+                }
                 return false;
             }
 
@@ -832,32 +885,79 @@ pub fn lockdown_hardening_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             security::log_diagnostic_entry(
                 "WARN",
                 "SECURITY",
-                &format!("Unrecognized navigation blocked: {}", url_str),
+                "Unrecognized navigation blocked",
             );
             false
         })
         .build()
 }
 
+#[cfg(target_os = "windows")]
+fn configure_windows_webview2(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|webview| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2PermissionRequestedEventArgs2, ICoreWebView2Settings3,
+            COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+            COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+            COREWEBVIEW2_PERMISSION_STATE_DENY,
+        };
+        use webview2_com::PermissionRequestedEventHandler;
+        use windows_core::Interface;
+
+        unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else {
+                return;
+            };
+
+            if let Ok(settings) = core.Settings() {
+                let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
+                let _ = settings.SetIsStatusBarEnabled(false);
+                let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+                if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+                    let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                }
+            }
+
+            let handler = PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
+                if let Some(args) = args {
+                    let mut kind: COREWEBVIEW2_PERMISSION_KIND =
+                        COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+                    if args.PermissionKind(&mut kind).is_ok() {
+                        let state = if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+                        {
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                        } else {
+                            COREWEBVIEW2_PERMISSION_STATE_DENY
+                        };
+                        let _ = args.SetState(state);
+                        if let Ok(args2) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() {
+                            let _ = args2.SetHandled(true);
+                        }
+                    }
+                }
+                Ok(())
+            }));
+
+            let mut token = 0i64;
+            let _ = core.add_PermissionRequested(&handler, &mut token);
+        }
+    });
+}
+
 pub fn run() {
     flight_recorder::init_flight_recorder();
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        // The single-instance plugin forwards warm launches to the deep-link
+        // plugin before this callback. Process each URL only in that listener.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             if let Some(window) = app.get_webview_window("exam-kiosk") {
                 let _ = window.set_focus();
                 let _ = window.unminimize();
-            }
-            for arg in argv {
-                let trimmed = arg.trim().trim_matches('"').trim_matches('\'');
-                let lower = trimmed.to_lowercase();
-                if lower.starts_with("codeskill-exam://")
-                    || lower.starts_with("codeskill-exam:")
-                    || lower.starts_with("codeskill-lockdown://")
-                    || lower.starts_with("codeskill-lockdown:")
-                {
-                    handle_deep_link_url(app, trimmed);
-                }
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
@@ -866,6 +966,9 @@ pub fn run() {
         .manage(OfflineVaultState::new())
         .manage(StartupPermissionsState::new())
         .setup(|app| {
+            if WINDOWS_DEVELOPMENT != (app.config().identifier == "com.codeskill.lockdown.development") {
+                return Err("The Windows development feature and installer configuration must be used together".into());
+            }
             // Panic safety hook: ensure OS kiosk mode & presentation options are completely released on panic
             let orig_hook = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
@@ -875,6 +978,11 @@ pub fn run() {
 
             // Initialize persistent diagnostic log file (Windows, macOS, Linux)
             security::init_diagnostic_log_file(app.handle());
+
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("exam-kiosk") {
+                configure_windows_webview2(&window);
+            }
 
             // Startup crash-recovery cleaner: recover dirty kiosk state if abnormal power loss/crash occurred
             kiosk_os::recover_dirty_kiosk_state(app.handle());
@@ -917,13 +1025,41 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|_window, event| {
+        .on_window_event(|window, event| {
+            if cfg!(target_os = "windows") && window.label() == "exam-kiosk" && kiosk_os::is_kiosk_active() {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => api.prevent_close(),
+                    tauri::WindowEvent::Focused(false) => {
+                        let _ = window.emit(
+                            "lockdown:violation",
+                            serde_json::json!({
+                                "type": "tab_switch",
+                                "message": "Assessment window lost focus. Switching windows or desktops is not allowed."
+                            }),
+                        );
+                        let _ = window.unminimize();
+                        let _ = window.set_always_on_top(true);
+                        let _ = window.set_fullscreen(true);
+                        let _ = window.set_focus();
+                    }
+                    tauri::WindowEvent::Focused(true) | tauri::WindowEvent::Resized(_) => {
+                        if matches!(window.is_minimized(), Ok(true)) {
+                            let _ = window.unminimize();
+                        }
+                        if matches!(window.is_fullscreen(), Ok(false)) {
+                            let _ = window.set_fullscreen(true);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if let tauri::WindowEvent::Focused(true) = event {
                 kiosk_os::reassert_os_kiosk();
             }
         })
         .invoke_handler(tauri::generate_handler![
             config::get_frontend_origin,
+            config::is_windows_development_build,
             attestation::get_attestation_public_key,
             attestation::get_attestation_info,
             attestation::set_attested_session_id,
@@ -978,6 +1114,11 @@ pub fn run() {
 
     app.run(|_app_handle, event| {
         match event {
+            tauri::RunEvent::ExitRequested { code: None, api, .. }
+                if cfg!(target_os = "windows") && kiosk_os::is_kiosk_active() =>
+            {
+                api.prevent_exit();
+            }
             tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } => {
                 kiosk_os::release_os_kiosk_system();
             }

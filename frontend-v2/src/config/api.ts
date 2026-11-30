@@ -2,15 +2,22 @@ import { awaitExecution } from "@/lib/await-execution";
 import { awaitSubmission } from "@/lib/submission-feedback";
 import axios from "axios";
 import { authStorage } from "@/lib/auth-storage";
-import { getBrowserApiBaseURL } from "@/lib/api-base-url";
+import { getBrowserApiBaseURL, isWindowsLoopbackPortal } from "@/lib/api-base-url";
 import { normalizeProblemQuery } from "@/lib/public-problems";
 import { logger } from "@/lib/logger";
 import { notifyMutationFailure, notifyMutationSuccess } from "@/lib/api-mutation-notifications";
 import { isLockdownClient, signLockdownRequest, signExamRequest, computeSha256 } from "@/lib/lockdown-bridge";
 
+function usesWindowsDesktopProxy(): boolean {
+  return typeof window !== "undefined"
+    && navigator.userAgent.includes("CodeSkillLockDown")
+    && isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent);
+}
+
 // Dynamically determine the correct API base URL
 const getDynamicBaseURL = (): string => {
   if (typeof window !== "undefined") {
+    if (usesWindowsDesktopProxy()) return "/api";
     return getBrowserApiBaseURL(process.env.NEXT_PUBLIC_API_URL, window.location);
   }
   return process.env.INTERNAL_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:5001/api";
@@ -129,17 +136,7 @@ function normalizeIds(obj: any, depth = 0): any {
   return obj;
 }
 
-let isRefreshing = false;
-let refreshSubscribers: ((token: string) => void)[] = [];
-
-function onRefreshed(token: string) {
-  refreshSubscribers.forEach((cb) => cb(token));
-  refreshSubscribers = [];
-}
-
-function onRefreshFailed() {
-  refreshSubscribers = [];
-}
+let pendingRefresh: { refreshToken: string; request: Promise<string> } | undefined;
 
 // Handle responses and 401 errors globally with transparent token rotation (AUD-016)
 api.interceptors.response.use(
@@ -243,6 +240,7 @@ api.interceptors.response.use(
       !originalRequest._retry
     ) {
       const pathname = window.location.pathname;
+      const usesDesktopHandoff = usesWindowsDesktopProxy();
       const signInPath = pathname.startsWith("/admin/") ? "/admin/login" : "/login";
       const isAuthPage =
         pathname === "/login" ||
@@ -262,52 +260,47 @@ api.interceptors.response.use(
       const refreshToken = authStorage.getRefreshToken();
 
       if (!isAuthPage && !isAuthRequest && refreshToken) {
-        if (isRefreshing) {
-          return new Promise((resolve) => {
-            refreshSubscribers.push((newToken: string) => {
-              if (originalRequest.headers) {
-                originalRequest.headers.Authorization = `Bearer ${newToken}`;
-              }
-              resolve(api.request(originalRequest));
-            });
-          });
-        }
-
         originalRequest._retry = true;
-        isRefreshing = true;
-
-        const refreshBase = getDynamicBaseURL().replace(/\/+$/, "");
-        return axios
-          .post(`${refreshBase}/auth/refresh`, { refreshToken })
-          .then((refreshRes) => {
-            const newToken = refreshRes.data?.token;
-            const newRefreshToken = refreshRes.data?.refreshToken;
-            if (newToken) {
-              authStorage.setTokens(newToken, newRefreshToken);
-              onRefreshed(newToken);
-              if (originalRequest.headers) {
-                originalRequest.headers.Authorization = `Bearer ${newToken}`;
-              }
-              return api.request(originalRequest);
-            }
-            throw new Error("Invalid token refresh payload");
-          })
-          .catch((refreshErr) => {
-            onRefreshFailed();
+        try {
+          if (pendingRefresh?.refreshToken !== refreshToken) {
+            const refreshBase = getDynamicBaseURL().replace(/\/+$/, "");
+            const request = axios
+              .post(`${refreshBase}/auth/refresh`, { refreshToken }, { timeout: 10000 })
+              .then(({ data }) => {
+                if (!data?.token || !data?.refreshToken) throw new Error("Invalid token refresh payload");
+                if (authStorage.getRefreshToken() === refreshToken) {
+                  authStorage.setTokens(data.token, data.refreshToken);
+                }
+                return String(data.token);
+              })
+              .finally(() => {
+                if (pendingRefresh?.request === request) pendingRefresh = undefined;
+              });
+            pendingRefresh = { refreshToken, request };
+          }
+          const accessToken = await pendingRefresh.request;
+          if (authStorage.getAccessToken() !== accessToken) {
+            return Promise.reject(error);
+          }
+          if (originalRequest.headers) {
+            originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+          }
+        } catch (refreshErr) {
+          const refreshStatus = axios.isAxiosError(refreshErr) ? refreshErr.response?.status : null;
+          if ((refreshStatus === 401 || refreshStatus === 403) && authStorage.getRefreshToken() === refreshToken) {
             authStorage.clearTokens();
             window.dispatchEvent(new Event("codeskill:session-expired"));
             const isPublicPage =
               pathname === "/" ||
               pathname === "/problems" ||
               pathname.startsWith("/problems/");
-            if (!isPublicPage) {
+            if (!isPublicPage && !usesDesktopHandoff) {
               window.location.href = signInPath;
             }
-            return Promise.reject(refreshErr);
-          })
-          .finally(() => {
-            isRefreshing = false;
-          });
+          }
+          return Promise.reject(refreshErr);
+        }
+        return api.request(originalRequest);
       }
 
       // If no refresh token or on auth page/request:
@@ -318,7 +311,7 @@ api.interceptors.response.use(
           pathname === "/" ||
           pathname === "/problems" ||
           pathname.startsWith("/problems/");
-        if (!isPublicPage) {
+        if (!isPublicPage && !usesDesktopHandoff) {
           window.location.href = signInPath;
         }
       }

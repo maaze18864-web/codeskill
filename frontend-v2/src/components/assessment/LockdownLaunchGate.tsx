@@ -4,6 +4,7 @@ import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, Info, Monitor, ShieldCheck } from "lucide-react";
 import { authStorage } from "@/lib/auth-storage";
+import { isWindowsLoopbackPortal } from "@/lib/api-base-url";
 import { isLockdownClient } from "@/lib/lockdown-bridge";
 
 const platforms = {
@@ -92,6 +93,9 @@ export default function LockdownLaunchGate({
   onClientDetected,
 }: LockdownLaunchGateProps) {
   const [platform, setPlatform] = useState<Platform>("macos");
+  const [windowsDevelopment, setWindowsDevelopment] = useState(false);
+  const [launchPending, setLaunchPending] = useState(false);
+  const [launchError, setLaunchError] = useState<string | null>(null);
   const [lockdownVersion, setLockdownVersion] = useState<string>("1.0.0");
   const [downloadingPlatform, setDownloadingPlatform] = useState<string | null>(null);
   const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
@@ -103,10 +107,16 @@ export default function LockdownLaunchGate({
 
   useEffect(() => {
     let cancelled = false;
+    const isLocalWindows =
+      process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV !== "false" &&
+      isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent);
+    setWindowsDevelopment(isLocalWindows);
+    if (isLocalWindows) setPlatform("windows");
     const client = isLockdownClient();
     if (client && onClientDetectedRef.current) {
       onClientDetectedRef.current();
     }
+    if (isLocalWindows) return;
 
     // Fetch manifest or download metadata once on mount to get the latest published version
     fetch("/api/lockdown/download?redirect=false&format=json", {
@@ -141,15 +151,41 @@ export default function LockdownLaunchGate({
   // permissions that this specific assessment actually needs.
   const mediaParams = `&useCamera=${requireCamera ? '1' : '0'}&useMic=${requireMicrophone ? '1' : '0'}`;
 
-  const diagnosticsDeepLink = `codeskill-lockdown://system-check${
+  const diagnosticsScheme = windowsDevelopment ? "codeskill-exam-dev" : "codeskill-lockdown";
+  const diagnosticsDeepLink = `${diagnosticsScheme}://system-check${
     portalOrigin ? `?origin=${encodeURIComponent(portalOrigin)}` : ""
   }`;
 
-  const handleLaunchClick = () => {
+  const handleLaunchClick = async () => {
     if (typeof window !== "undefined") {
       const token = authStorage.getAccessToken() || "";
-      const deepLinkUrl = `codeskill-exam://start?examId=${encodeURIComponent(examId)}&token=${encodeURIComponent(token)}${originParam}${mediaParams}`;
-      window.location.assign(deepLinkUrl);
+      const target = `examId=${encodeURIComponent(examId)}${originParam}${mediaParams}`;
+      const useDevScheme =
+        process.env.NEXT_PUBLIC_WINDOWS_LOCKDOWN_DEV !== "false" &&
+        isWindowsLoopbackPortal(window.location.hostname, navigator.userAgent);
+      if (!useDevScheme) {
+        window.location.assign(`codeskill-exam://start?${target}&token=${encodeURIComponent(token)}`);
+        return;
+      }
+      setLaunchPending(true);
+      setLaunchError(null);
+      try {
+        const response = await fetch("/api/auth/lockdown-development/launch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ assessmentId: examId }),
+          signal: AbortSignal.timeout(4000),
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || typeof payload?.code !== "string") {
+          throw new Error(payload?.message || "The local API could not prepare the LockDown launch.");
+        }
+        window.location.assign(`codeskill-exam-dev://start?${target}&code=${encodeURIComponent(payload.code)}`);
+      } catch (error) {
+        setLaunchError(error instanceof Error ? error.message : "Could not prepare the LockDown launch.");
+      } finally {
+        setLaunchPending(false);
+      }
     }
   };
 
@@ -173,7 +209,9 @@ export default function LockdownLaunchGate({
         ...(activeFormat ? { format: activeFormat } : {}),
       });
 
-      const downloadUrl = `/api/lockdown/download?${queryParams.toString()}`;
+      const downloadUrl = windowsDevelopment && platform === "windows"
+        ? "/downloads/codeskill-lockdown-development-setup.exe"
+        : `/api/lockdown/download?${queryParams.toString()}`;
 
       // Trigger background download via anchor element
       const link = document.createElement("a");
@@ -242,9 +280,10 @@ export default function LockdownLaunchGate({
               </p>
             </div>
 
-            <button type="button" onClick={handleLaunchClick} className={launchClassName}>
+            <button type="button" disabled={launchPending} onClick={handleLaunchClick} className={launchClassName}>
               {launchLabel}
             </button>
+            {launchError && <p role="alert" className="text-sm text-destructive">{launchError}</p>}
 
             <div className="space-y-3 border-t border-border pt-4">
               <p className="text-sm leading-relaxed">Trouble opening LockDown? Check whether your device is ready.</p>

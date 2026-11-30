@@ -55,6 +55,27 @@ export class AuthController {
     private readonly s3Service: S3Service,
   ) {}
 
+  @Post('lockdown-development/launch')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  async createLockdownDevelopmentLaunch(
+    @CurrentUser('id') userId: string,
+    @Body('assessmentId') assessmentId: unknown,
+    @Req() req: { ip?: string },
+  ) {
+    return this.authService.createLockdownDevelopmentLaunch(userId, assessmentId, req.ip);
+  }
+
+  @Post('lockdown-development/exchange')
+  @HttpCode(HttpStatus.OK)
+  async exchangeLockdownDevelopmentLaunch(
+    @Body('assessmentId') assessmentId: unknown,
+    @Body('code') code: unknown,
+    @Req() req: { ip?: string },
+  ) {
+    return this.authService.exchangeLockdownDevelopmentLaunch(assessmentId, code, req.ip);
+  }
+
   @Post('register/send-otp')
   @ApiOperation({ summary: 'Send OTP for registration' })
   @HttpCode(HttpStatus.OK)

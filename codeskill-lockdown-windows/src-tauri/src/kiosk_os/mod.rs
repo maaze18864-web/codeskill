@@ -8,6 +8,10 @@ use crate::state_persistence::{save_persisted_exam_session, PersistedExamSession
 
 pub(crate) static KIOSK_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+pub(crate) fn is_kiosk_active() -> bool {
+    KIOSK_ACTIVE.load(Ordering::SeqCst)
+}
+
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -78,6 +82,7 @@ pub fn release_os_kiosk_system() {
 pub fn release_os_kiosk(window: tauri::WebviewWindow) -> Result<(), String> {
     let app = window.app_handle().clone();
 
+    KIOSK_ACTIVE.store(false, Ordering::SeqCst);
     // Update in-memory state
     let att_state = app.state::<AttestationState>();
     att_state.kiosk_active.store(false, Ordering::SeqCst);
@@ -111,6 +116,12 @@ pub fn release_os_kiosk(window: tauri::WebviewWindow) -> Result<(), String> {
         let _ = window.set_fullscreen(false);
         let _ = window.set_content_protected(false);
         let _ = window.set_resizable(true);
+        #[cfg(target_os = "windows")]
+        {
+            let _ = window.set_closable(true);
+            let _ = window.set_minimizable(true);
+            let _ = window.set_maximizable(true);
+        }
 
         let _ = app.run_on_main_thread(move || {
             release_os_kiosk_system();
@@ -151,6 +162,12 @@ pub fn clear_kiosk_dirty(app: &tauri::AppHandle) {
 }
 
 pub fn recover_dirty_kiosk_state(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        if !crate::WINDOWS_DEVELOPMENT {
+            windows_impl::recover_dirty_registry_policies();
+        }
+    }
     let path = get_kiosk_dirty_lock_path(app);
     if path.exists() {
         log_diagnostic_entry(
@@ -169,6 +186,10 @@ pub fn recover_dirty_kiosk_state(app: &tauri::AppHandle) {
 }
 
 pub fn spawn_secondary_monitor_shields(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    if windows_impl::is_isolated_desktop_active() {
+        let _ = windows_impl::bind_thread_to_isolated_desktop();
+    }
     if let Ok(monitors) = app.available_monitors() {
         if monitors.len() <= 1 {
             return;
@@ -219,11 +240,15 @@ pub fn enable_kiosk_mode(
     #[allow(unused_variables)]
     proctoring_enabled: Option<bool>,
 ) -> Result<(), String> {
-    clear_os_clipboard();
+    if is_kiosk_active() {
+        return Ok(());
+    }
 
     let app = window.app_handle().clone();
-    mark_kiosk_dirty(&app);
     let att_state = app.state::<AttestationState>();
+
+    clear_os_clipboard();
+    mark_kiosk_dirty(&app);
 
     #[cfg(target_os = "macos")]
     {
@@ -262,20 +287,36 @@ pub fn enable_kiosk_mode(
 
     #[cfg(target_os = "windows")]
     {
-        let _ = window.set_always_on_top(true);
-        let _ = window.set_fullscreen(true);
-        let _ = window.set_content_protected(true);
-        let _ = window.set_resizable(false);
+        let mode = (|| {
+            lock_exam_window(&window)?;
+            window.set_content_protected(true).map_err(|error| error.to_string())?;
+            windows_impl::install_keyboard_hook()?;
+            windows_impl::start_clipboard_guard(app.clone());
 
-        windows_impl::install_keyboard_hook()?;
-
-        let is_proctoring = proctoring_enabled.unwrap_or(true);
-        let mode = if is_proctoring {
-            windows_impl::enable_shell_locked_mode()?;
-            "windows_shell_locked"
-        } else {
-            windows_impl::enable_isolated_desktop()?;
-            "windows_isolated_desktop"
+            if proctoring_enabled.unwrap_or(true) {
+                windows_impl::enable_shell_locked_mode()?;
+                Ok("windows_shell_locked")
+            } else {
+                match windows_impl::enable_isolated_desktop() {
+                    Ok(()) => Ok("windows_isolated_desktop"),
+                    Err(e) => {
+                        log_diagnostic_entry(
+                            "WARN",
+                            "KIOSK",
+                            &format!("Isolated desktop unavailable ({e}); falling back to windows_shell_locked"),
+                        );
+                        windows_impl::enable_shell_locked_mode()?;
+                        Ok("windows_shell_locked")
+                    }
+                }
+            }
+        })();
+        let mode = match mode {
+            Ok(mode) => mode,
+            Err(error) => {
+                let _ = release_os_kiosk(window);
+                return Err(error);
+            }
         };
 
         if let Ok(mut km) = att_state.kiosk_mode.lock() {
@@ -322,6 +363,21 @@ pub fn enable_kiosk_mode(
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn lock_exam_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    (|| -> tauri::Result<()> {
+        window.unminimize()?;
+        window.set_closable(false)?;
+        window.set_minimizable(false)?;
+        window.set_maximizable(false)?;
+        window.set_resizable(false)?;
+        window.set_always_on_top(true)?;
+        window.set_fullscreen(true)?;
+        window.set_focus()
+    })()
+    .map_err(|error| format!("Could not lock the assessment window in fullscreen: {error}"))
+}
+
 #[tauri::command]
 pub fn engage_os_kiosk(
     window: tauri::WebviewWindow,
@@ -362,11 +418,19 @@ pub fn authorize_local_clipboard_copy() {
     {
         macos_impl::authorize_local_clipboard_copy();
     }
+    #[cfg(target_os = "windows")]
+    {
+        windows_impl::authorize_local_clipboard_copy();
+    }
 }
 
 pub fn reassert_os_kiosk() {
     if !KIOSK_ACTIVE.load(Ordering::SeqCst) {
         return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows_impl::reset_modifier_state();
     }
     #[cfg(target_os = "macos")]
     {

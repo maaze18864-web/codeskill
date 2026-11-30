@@ -1,6 +1,8 @@
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const frontendDownloadsDir = path.join(__dirname, '../../frontend-v2/public/downloads');
+const windowsDevelopment = process.argv.includes('--windows-development');
 
 const binaryMappings = [
   {
@@ -30,7 +32,7 @@ for (const { src, dest } of binaryMappings) {
 
 let validAppDir = null;
 
-if (process.platform === 'darwin') {
+if (process.platform === 'darwin' && !windowsDevelopment) {
   const plistPaths = [
     path.join(__dirname, '../src-tauri/target/debug/bundle/macos/CodeSkill LockDown.app/Contents/Info.plist'),
     path.join(__dirname, '../src-tauri/target/release/bundle/macos/CodeSkill LockDown.app/Contents/Info.plist'),
@@ -79,7 +81,6 @@ if (process.platform === 'darwin') {
   }
 
   // Package the re-signed .app into frontend-v2/public/downloads/codeskill-lockdown.dmg
-  const frontendDownloadsDir = path.join(__dirname, '../../frontend-v2/public/downloads');
   if (validAppDir && fs.existsSync(validAppDir)) {
     try {
       fs.mkdirSync(frontendDownloadsDir, { recursive: true });
@@ -136,10 +137,17 @@ for (const nsisDir of nsisSearchDirs) {
   if (fs.existsSync(nsisDir)) {
     try {
       const files = fs.readdirSync(nsisDir);
-      const exeFile = files.find(f => f.endsWith('.exe') && !f.toLowerCase().includes('uninst'));
+      const product = windowsDevelopment ? 'CodeSkill LockDown Development' : 'CodeSkill LockDown';
+      const exeFile = files.find(file => file.startsWith(`${product}_`) && file.endsWith('-setup.exe'));
       if (exeFile) {
         fs.mkdirSync(frontendDownloadsDir, { recursive: true });
         const srcExe = path.join(nsisDir, exeFile);
+        if (windowsDevelopment) {
+          const dest = path.join(frontendDownloadsDir, 'codeskill-lockdown-development-setup.exe');
+          fs.copyFileSync(srcExe, dest);
+          console.log(`[postbuild] Copied the Windows development installer to ${dest}`);
+          break;
+        }
         const destCanonical = path.join(frontendDownloadsDir, 'CodeSkill-LockDown-Setup.exe');
         const destLowercase = path.join(frontendDownloadsDir, 'codeskill-lockdown-setup.exe');
         fs.copyFileSync(srcExe, destCanonical);

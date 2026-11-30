@@ -9,6 +9,17 @@ edition = "2021"
 name = "codeskill_lockdown_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[bin]]
+name = "codeskill-lockdown"
+path = "src/main.rs"
+
+[[bin]]
+name = "reset_utility"
+path = "src/bin/reset_utility.rs"
+
+[features]
+windows-development = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -37,6 +48,8 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
@@ -50,6 +63,8 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Gdi",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_ProcessStatus",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

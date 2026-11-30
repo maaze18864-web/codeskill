@@ -535,6 +535,12 @@ export class ExamSecurityService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Invalid or missing publicKeyPem');
     }
 
+    if (body.kioskMode === 'windows_development'
+      && (process.env.NODE_ENV !== 'development'
+        || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip ?? ''))) {
+      throw new ForbiddenException('The Windows development client requires a local development API.');
+    }
+
     let vdiOverride = false;
 
     if (!body.preflightPassed) {

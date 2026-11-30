@@ -45,9 +45,11 @@ import { LockdownSessionStore } from "@/lib/lockdown-session-store";
 import { lockdownLogger } from "@/lib/lockdown-logger";
 import {
   isLockdownClient,
+  isWindowsLockdownClient,
   detectClientPlatform,
   initializeLockdownAttestation,
   consumeLockdownLaunchToken,
+  isWindowsLockdownDevelopment,
   engageOsKiosk,
   releaseLockdownKiosk,
   listenToLockdownViolation,
@@ -282,6 +284,7 @@ function AssessmentAttempt({ id }: { id: string }) {
   const [loadedAssessmentId, setLoadedAssessmentId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLockdownActive, setIsLockdownActive] = useState(false);
+  const [isNativeKioskEngaged, setIsNativeKioskEngaged] = useState(false);
   const submissionRequestedRef = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -312,6 +315,7 @@ function AssessmentAttempt({ id }: { id: string }) {
   const [enableScreenCaptureSnapshots, setEnableScreenCaptureSnapshots] = useState<boolean>(false);
   const [enableForensicWatermark, setEnableForensicWatermark] = useState<boolean>(false);
   const [attestedSessionId, setAttestedSessionId] = useState<string | undefined>(undefined);
+  const launchRequest = useRef<{ id: string; promise: ReturnType<typeof consumeLockdownLaunchToken> } | null>(null);
 
   const mediaRequirements = useMemo(
     () => resolveAssessmentMediaRequirements(null, proctoring, securityPolicy),
@@ -479,15 +483,25 @@ function AssessmentAttempt({ id }: { id: string }) {
     setSettingsError(null);
 
     const loadAssessment = async () => {
+      const windowsDevelopment = isLockdownClient() && await isWindowsLockdownDevelopment();
+      if (cancelled) return;
+      if (windowsDevelopment) setIsAppsGatePassed(true);
       if (isLockdownClient()) {
         try {
-          const launchRes = await consumeLockdownLaunchToken(api, id);
+          if (launchRequest.current?.id !== id) {
+            launchRequest.current = { id, promise: consumeLockdownLaunchToken(api, id) };
+          }
+          const launchRes = await launchRequest.current.promise;
+          if (cancelled) return;
           if (launchRes.success) {
             setIsLockdownActive(true);
             if (launchRes.attestation?.sessionId) {
               setAttestedSessionId(launchRes.attestation.sessionId);
             }
           } else {
+            if (windowsDevelopment) {
+              throw new Error(launchRes.attestation?.error || "Could not establish the LockDown session.");
+            }
             // Note: If initial attestation fails due to background applications or media permissions,
             // do not abort loading assessment overview. Allow LockdownAppBlockerGate and LockdownMediaPermissionGate
             // to mount and guide the student. Full attestation will be validated upon gate completion.
@@ -504,6 +518,13 @@ function AssessmentAttempt({ id }: { id: string }) {
             });
           }
         } catch (err: any) {
+          if (windowsDevelopment) {
+            if (!cancelled) {
+              setSettingsError(err?.message || "Could not establish the LockDown session.");
+              setIsLoadingSettings(false);
+            }
+            return;
+          }
           console.warn("[Lockdown] Launch token ingestion warning:", err);
         }
       }
@@ -674,7 +695,7 @@ function AssessmentAttempt({ id }: { id: string }) {
           }
 
           // In LockDown client with close-apps policy enabled, scan for running applications
-          if (isLockdownClient() && closeAppsRequired) {
+          if (isLockdownClient() && closeAppsRequired && !windowsDevelopment) {
             try {
               const apps = await listNonEssentialApps();
               if (apps.length > 0) {
@@ -689,7 +710,7 @@ function AssessmentAttempt({ id }: { id: string }) {
       } catch (error) {
         console.warn("Failed to load assessment proctoring settings:", error);
         if (!cancelled) {
-          if (compactLockdown) setSettingsError(assessmentStartupError(error, "settings"));
+          if (compactLockdown || isWindowsLockdownClient()) setSettingsError(assessmentStartupError(error, "settings"));
           else setProctoring({});
         }
       } finally {
@@ -902,7 +923,7 @@ function AssessmentAttempt({ id }: { id: string }) {
       if (isLockdownClient() && (!isLockdownActive || !attestedSessionId)) {
         console.info("[LockDown Start] Initializing native LockDown attestation for assessment:", id);
         try {
-          const attestRes = await initializeLockdownAttestation(api, id, true);
+          const attestRes = await initializeLockdownAttestation(api, id, !isWindowsLockdownClient());
           if (!attestRes.success) {
             console.error("[LockDown Start] Attestation failed:", attestRes.error);
             throw new Error(attestRes.error || "CodeSkill LockDown attestation verification failed.");
@@ -915,6 +936,15 @@ function AssessmentAttempt({ id }: { id: string }) {
         } catch (attestErr: any) {
           console.error("[LockDown Start] Attestation exception:", attestErr);
           throw new Error(attestErr?.message || "Failed to establish secure CodeSkill LockDown session.");
+        }
+      }
+
+      if (isWindowsLockdownClient()) {
+        try {
+          await engageOsKiosk();
+          setIsNativeKioskEngaged(true);
+        } catch (error) {
+          throw new Error("CodeSkill LockDown could not enter fullscreen. Please try again.", { cause: error });
         }
       }
 
@@ -1148,7 +1178,7 @@ function AssessmentAttempt({ id }: { id: string }) {
       setResponses(initialResponses);
       setLoadedAssessmentId(id);
 
-      if (isLockdownClient()) {
+      if (isLockdownClient() && !isWindowsLockdownClient()) {
         try {
           await engageOsKiosk();
         } catch (kioskErr) {
@@ -1163,7 +1193,8 @@ function AssessmentAttempt({ id }: { id: string }) {
         ? assessmentStartupError(err, "start")
         : Array.isArray(message)
           ? message.join(" ")
-          : message || "We could not start this assessment. Please check your attempt eligibility and try again.";
+          : message || (isWindowsLockdownClient() ? err?.message : null)
+            || "We could not start this assessment. Please check your attempt eligibility and try again.";
       lockdownLogger.warn("ASSESSMENT_START", "start_attempt_failed", {
         assessmentId: id,
         statusCode: err?.response?.status ?? null,
@@ -1192,6 +1223,8 @@ function AssessmentAttempt({ id }: { id: string }) {
       !startError &&
       !settingsError &&
       !isExamSubmitted &&
+      !settingsError &&
+      !startError &&
       !isLoadingSettings
     ) {
       void beginAssessmentAfterFullscreen();
@@ -1326,6 +1359,9 @@ function AssessmentAttempt({ id }: { id: string }) {
           submittedAtMs: nowMs,
           submissionReceiptId: receiptId,
         });
+        if (isWindowsLockdownClient()) {
+          await releaseLockdownKiosk();
+        }
       } else {
         if (typeof router.push === "function") {
           router.push(`/assessments/${id}/result`);
@@ -2712,6 +2748,7 @@ function AssessmentAttempt({ id }: { id: string }) {
               type="button"
               onClick={() => {
                 if (settingsError) {
+                  launchRequest.current = null;
                   setIsLoadingSettings(true);
                   setSettingsError(null);
                   setSettingsRetry((retry) => retry + 1);
@@ -2727,24 +2764,36 @@ function AssessmentAttempt({ id }: { id: string }) {
             >
               Try again
             </button>
-            <Link
-              href={`/assessments/${id}`}
-              className="rounded-lg border border-primary/30 bg-primary/5 hover:bg-primary/10 px-4 py-2.5 text-sm font-semibold text-primary transition-colors cursor-pointer"
-            >
-              Back to Assessment Details
-            </Link>
-            {(!compactLockdown || hasPreviousResult) && <button
-              type="button"
-              onClick={async () => {
-                await releaseLockdownKiosk();
-                router.push(`/assessments/${id}/result`);
-              }}
-              className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-muted cursor-pointer"
-            >
-              View previous result
-            </button>}
+            {!(isNativeKioskEngaged && isWindowsLockdownClient()) && (
+              <>
+                <Link
+                  href={`/assessments/${id}`}
+                  className="rounded-lg border border-primary/30 bg-primary/5 hover:bg-primary/10 px-4 py-2.5 text-sm font-semibold text-primary transition-colors cursor-pointer"
+                >
+                  Back to Assessment Details
+                </Link>
+                {(!compactLockdown || hasPreviousResult) && <button
+                  type="button"
+                  onClick={async () => {
+                    await releaseLockdownKiosk();
+                    router.push(`/assessments/${id}/result`);
+                  }}
+                  className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-muted cursor-pointer"
+                >
+                  View previous result
+                </button>}
+              </>
+            )}
           </div>
         </section>
+        {isNativeKioskEngaged && isWindowsLockdownClient() && (
+          <LockdownUtilityDock
+            assessmentId={id}
+            sessionId={attestedSessionId}
+            allowCalculators={false}
+            allowScratchpad={false}
+          />
+        )}
       </main>
     );
   }

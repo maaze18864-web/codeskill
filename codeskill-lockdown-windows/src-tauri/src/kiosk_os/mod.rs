@@ -7,9 +7,20 @@ use crate::security::log_diagnostic_entry;
 use crate::state_persistence::{save_persisted_exam_session, PersistedExamSessionPatch};
 
 pub(crate) static KIOSK_ACTIVE: AtomicBool = AtomicBool::new(false);
+static WINDOW_ENFORCE_FULLSCREEN: AtomicBool = AtomicBool::new(true);
+static WINDOW_DETECT_TAB_SWITCH: AtomicBool = AtomicBool::new(true);
+static WINDOW_BLOCK_COPY_PASTE: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn is_kiosk_active() -> bool {
     KIOSK_ACTIVE.load(Ordering::SeqCst)
+}
+
+pub(crate) fn should_enforce_fullscreen() -> bool {
+    WINDOW_ENFORCE_FULLSCREEN.load(Ordering::SeqCst)
+}
+
+pub(crate) fn should_detect_tab_switch() -> bool {
+    WINDOW_DETECT_TAB_SWITCH.load(Ordering::SeqCst)
 }
 
 #[cfg(target_os = "windows")]
@@ -239,15 +250,30 @@ pub fn enable_kiosk_mode(
     window: tauri::WebviewWindow,
     #[allow(unused_variables)]
     proctoring_enabled: Option<bool>,
+    #[allow(unused_variables)]
+    enforce_fullscreen: Option<bool>,
+    #[allow(unused_variables)]
+    detect_tab_switch: Option<bool>,
+    #[allow(unused_variables)]
+    block_copy_paste: Option<bool>,
 ) -> Result<(), String> {
     if is_kiosk_active() {
         return Ok(());
     }
 
+    let fullscreen = enforce_fullscreen.unwrap_or(true);
+    let tab_switch = detect_tab_switch.unwrap_or(true);
+    let clipboard_guard = block_copy_paste.unwrap_or(true);
+    WINDOW_ENFORCE_FULLSCREEN.store(fullscreen, Ordering::SeqCst);
+    WINDOW_DETECT_TAB_SWITCH.store(tab_switch, Ordering::SeqCst);
+    WINDOW_BLOCK_COPY_PASTE.store(clipboard_guard, Ordering::SeqCst);
+
     let app = window.app_handle().clone();
     let att_state = app.state::<AttestationState>();
 
-    clear_os_clipboard();
+    if clipboard_guard {
+        clear_os_clipboard();
+    }
     mark_kiosk_dirty(&app);
 
     #[cfg(target_os = "macos")]
@@ -288,12 +314,19 @@ pub fn enable_kiosk_mode(
     #[cfg(target_os = "windows")]
     {
         let mode = (|| {
-            lock_exam_window(&window)?;
-            window.set_content_protected(true).map_err(|error| error.to_string())?;
-            windows_impl::install_keyboard_hook()?;
-            windows_impl::start_clipboard_guard(app.clone());
+            let is_proctored = proctoring_enabled.unwrap_or(true);
+            lock_exam_window(&window, fullscreen, is_proctored)?;
+            if is_proctored || fullscreen || tab_switch {
+                window.set_content_protected(true).map_err(|error| error.to_string())?;
+                windows_impl::install_keyboard_hook()?;
+            }
+            if clipboard_guard {
+                windows_impl::start_clipboard_guard(app.clone());
+            }
 
-            if proctoring_enabled.unwrap_or(true) {
+            if !is_proctored && !fullscreen {
+                Ok("windows_non_proctored")
+            } else if is_proctored {
                 windows_impl::enable_shell_locked_mode()?;
                 Ok("windows_shell_locked")
             } else {
@@ -303,10 +336,9 @@ pub fn enable_kiosk_mode(
                         log_diagnostic_entry(
                             "WARN",
                             "KIOSK",
-                            &format!("Isolated desktop unavailable ({e}); falling back to windows_shell_locked"),
+                            &format!("Isolated desktop unavailable ({e}); continuing in window-locked mode"),
                         );
-                        windows_impl::enable_shell_locked_mode()?;
-                        Ok("windows_shell_locked")
+                        Ok("windows_window_locked")
                     }
                 }
             }
@@ -364,26 +396,46 @@ pub fn enable_kiosk_mode(
 }
 
 #[cfg(target_os = "windows")]
-fn lock_exam_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+fn lock_exam_window(
+    window: &tauri::WebviewWindow,
+    enforce_fullscreen: bool,
+    always_on_top: bool,
+) -> Result<(), String> {
     (|| -> tauri::Result<()> {
         window.unminimize()?;
         window.set_closable(false)?;
-        window.set_minimizable(false)?;
-        window.set_maximizable(false)?;
-        window.set_resizable(false)?;
-        window.set_always_on_top(true)?;
-        window.set_fullscreen(true)?;
+        if enforce_fullscreen {
+            window.set_minimizable(false)?;
+            window.set_maximizable(false)?;
+            window.set_resizable(false)?;
+            window.set_always_on_top(true)?;
+            window.set_fullscreen(true)?;
+        } else {
+            window.set_minimizable(true)?;
+            window.set_maximizable(true)?;
+            window.set_resizable(true)?;
+            window.set_always_on_top(always_on_top)?;
+        }
         window.set_focus()
     })()
-    .map_err(|error| format!("Could not lock the assessment window in fullscreen: {error}"))
+    .map_err(|error| format!("Could not lock the assessment window: {error}"))
 }
 
 #[tauri::command]
 pub fn engage_os_kiosk(
     window: tauri::WebviewWindow,
     proctoring_enabled: Option<bool>,
+    enforce_fullscreen: Option<bool>,
+    detect_tab_switch: Option<bool>,
+    block_copy_paste: Option<bool>,
 ) -> Result<(), String> {
-    enable_kiosk_mode(window, proctoring_enabled)
+    enable_kiosk_mode(
+        window,
+        proctoring_enabled,
+        enforce_fullscreen,
+        detect_tab_switch,
+        block_copy_paste,
+    )
 }
 
 #[tauri::command]

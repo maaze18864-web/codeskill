@@ -1,8 +1,8 @@
 use super::PermissionChecklistItem;
 use tauri::{AppHandle, Manager};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
-    KEY_READ,
+    RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CMONITORS, SM_REMOTESESSION,
@@ -12,50 +12,121 @@ use windows::Win32::System::StationsAndDesktops::{
     DESKTOP_CREATEWINDOW, DESKTOP_SWITCHDESKTOP,
 };
 
-fn query_consent_store(device: &str) -> String {
+fn query_single_consent_key(root_key: HKEY, subkey: &str) -> Option<String> {
     unsafe {
-        for root_key in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-            let subkey = format!(
-                "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{}",
-                device
+        let wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(
+            root_key,
+            windows::core::PCWSTR(wide.as_ptr()),
+            0,
+            KEY_READ,
+            &mut key,
+        )
+        .is_ok()
+        {
+            let val_name = windows::core::w!("Value");
+            let mut buf = [0u16; 64];
+            let mut size = (buf.len() * 2) as u32;
+            let res = RegQueryValueExW(
+                key,
+                val_name,
+                None,
+                None,
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut size),
             );
-            let wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
-            let mut key = HKEY::default();
-            if RegOpenKeyExW(
-                root_key,
-                windows::core::PCWSTR(wide.as_ptr()),
-                0,
-                KEY_READ,
-                &mut key,
-            )
-            .is_ok()
-            {
-                let val_name = windows::core::w!("Value");
-                let mut buf = [0u16; 64];
-                let mut size = (buf.len() * 2) as u32;
-                if RegQueryValueExW(
-                    key,
-                    val_name,
-                    None,
-                    None,
-                    Some(buf.as_mut_ptr() as *mut u8),
-                    Some(&mut size),
-                )
-                .is_ok()
-                {
-                    let s = String::from_utf16_lossy(&buf);
-                    let _ = RegCloseKey(key);
-                    if s.to_lowercase().starts_with("allow") {
-                        return "granted".to_string();
-                    } else if s.to_lowercase().starts_with("deny") {
-                        return "denied".to_string();
-                    }
+            let _ = RegCloseKey(key);
+            if res.is_ok() {
+                let len = (size as usize / 2).min(buf.len());
+                let s = String::from_utf16_lossy(&buf[..len])
+                    .trim_end_matches('\0')
+                    .to_lowercase();
+                if s.starts_with("allow") {
+                    return Some("granted".to_string());
+                } else if s.starts_with("deny") {
+                    return Some("denied".to_string());
                 }
-                let _ = RegCloseKey(key);
+            }
+        }
+    }
+    None
+}
+
+fn query_consent_store(device: &str) -> String {
+    // Win32 desktop apps (Tauri / WebView2) are governed by both the global device toggle
+    // and the "Let desktop apps access your ..." (NonPackaged) toggle in Windows Settings.
+    let global_subkey = format!(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{}",
+        device
+    );
+    let non_packaged_subkey = format!("{}\\NonPackaged", global_subkey);
+
+    for subkey in [&global_subkey, &non_packaged_subkey] {
+        for root_key in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+            if query_single_consent_key(root_key, subkey).as_deref() == Some("denied") {
+                return "denied".to_string();
             }
         }
     }
     "granted".to_string()
+}
+
+fn enable_hkcu_consent(device: &str) -> bool {
+    let global_subkey = format!(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{}",
+        device
+    );
+    let non_packaged_subkey = format!("{}\\NonPackaged", global_subkey);
+
+    // Respect machine-wide admin GPO if HKLM explicitly denies access.
+    for subkey in [&global_subkey, &non_packaged_subkey] {
+        if query_single_consent_key(HKEY_LOCAL_MACHINE, subkey).as_deref() == Some("denied") {
+            return false;
+        }
+    }
+
+    let allow_wide: Vec<u16> = "Allow".encode_utf16().chain(std::iter::once(0)).collect();
+    let allow_bytes = unsafe {
+        std::slice::from_raw_parts(allow_wide.as_ptr() as *const u8, allow_wide.len() * 2)
+    };
+
+    for subkey in [&global_subkey, &non_packaged_subkey] {
+        let wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut key = HKEY::default();
+        let created = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                windows::core::PCWSTR(wide.as_ptr()),
+                0,
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut key,
+                None,
+            )
+        };
+        if created.is_err() {
+            return false;
+        }
+        let wrote = unsafe {
+            RegSetValueExW(
+                key,
+                windows::core::w!("Value"),
+                0,
+                REG_SZ,
+                Some(allow_bytes),
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        if wrote.is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn check_camera_status() -> String {
@@ -63,9 +134,11 @@ pub fn check_camera_status() -> String {
 }
 
 pub fn request_camera_access() -> String {
-    let _ = std::process::Command::new("cmd")
-        .args(&["/c", "start", "ms-settings:privacy-webcam"])
-        .spawn();
+    if !enable_hkcu_consent("webcam") || check_camera_status() != "granted" {
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "start", "ms-settings:privacy-webcam"])
+            .spawn();
+    }
     check_camera_status()
 }
 
@@ -74,9 +147,11 @@ pub fn check_microphone_status() -> String {
 }
 
 pub fn request_microphone_access() -> String {
-    let _ = std::process::Command::new("cmd")
-        .args(&["/c", "start", "ms-settings:privacy-microphone"])
-        .spawn();
+    if !enable_hkcu_consent("microphone") || check_microphone_status() != "granted" {
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "start", "ms-settings:privacy-microphone"])
+            .spawn();
+    }
     check_microphone_status()
 }
 
@@ -139,9 +214,13 @@ pub fn check_kiosk_desktop_status() -> String {
 }
 
 pub fn request_kiosk_desktop_access() -> String {
-    let _ = std::process::Command::new("cmd")
-        .args(&["/c", "start", "ms-settings:appsfeatures"])
-        .spawn();
+    if !check_webview2_installed() {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "start", "ms-settings:appsfeatures"])
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
     check_kiosk_desktop_status()
 }
 
@@ -162,9 +241,24 @@ pub fn check_display_integrity_status(app: &AppHandle) -> String {
 }
 
 pub fn request_display_integrity_access(app: &AppHandle) -> String {
-    let _ = std::process::Command::new("cmd")
-        .args(&["/c", "start", "ms-settings:display"])
-        .spawn();
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    if check_display_integrity_status(app) != "granted" {
+        // Attempt 1-click switch to primary display only (works on laptops with an external monitor).
+        let _ = std::process::Command::new("DisplaySwitch.exe")
+            .arg("/internal")
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+
+        if check_display_integrity_status(app) != "granted" {
+            let _ = std::process::Command::new("cmd")
+                .args(["/c", "start", "ms-settings:display"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+    }
     check_display_integrity_status(app)
 }
 
@@ -181,12 +275,12 @@ pub fn inspect_live_permissions(
         items.push(PermissionChecklistItem {
             id: "camera".to_string(),
             name: "Webcam Access".to_string(),
-            description: "Allows video monitoring and identity verification during exams.".to_string(),
+            description: "Click Allow to enable desktop camera access for video monitoring and identity verification (opens Windows Settings only if managed by policy).".to_string(),
             status: check_camera_status(),
             required: true,
-            action_type: "open_settings".to_string(),
+            action_type: "request".to_string(),
             action_payload: None,
-            settings_target: Some("ms-settings:privacy-webcam".to_string()),
+            settings_target: None,
         });
     }
 
@@ -195,12 +289,12 @@ pub fn inspect_live_permissions(
         items.push(PermissionChecklistItem {
             id: "microphone".to_string(),
             name: "Microphone Access".to_string(),
-            description: "Allows audio environment monitoring during exams.".to_string(),
+            description: "Click Allow to enable desktop microphone access for audio monitoring (opens Windows Settings only if managed by policy).".to_string(),
             status: check_microphone_status(),
             required: true,
-            action_type: "open_settings".to_string(),
+            action_type: "request".to_string(),
             action_payload: None,
-            settings_target: Some("ms-settings:privacy-microphone".to_string()),
+            settings_target: None,
         });
     }
 
@@ -211,21 +305,21 @@ pub fn inspect_live_permissions(
         description: "Verifies Microsoft Edge WebView2 and secure desktop switching readiness without remote session conflicts.".to_string(),
         status: check_kiosk_desktop_status(),
         required: true,
-        action_type: "open_settings".to_string(),
+        action_type: "request".to_string(),
         action_payload: None,
-        settings_target: Some("ms-settings:appsfeatures".to_string()),
+        settings_target: None,
     });
 
     // Display integrity — always required (anti-cheat)
     items.push(PermissionChecklistItem {
         id: "display_integrity".to_string(),
         name: "Single Display & Capture Integrity".to_string(),
-        description: "Verifies single-monitor configuration and window capture protection.".to_string(),
+        description: "Click to switch to a single primary display (opens Display Settings only if manual adjustment is needed).".to_string(),
         status: check_display_integrity_status(app),
         required: true,
-        action_type: "open_settings".to_string(),
+        action_type: "request".to_string(),
         action_payload: None,
-        settings_target: Some("ms-settings:display".to_string()),
+        settings_target: None,
     });
 
     items
@@ -241,12 +335,12 @@ pub fn request_permission_by_id(
             PermissionChecklistItem {
                 id: "camera".to_string(),
                 name: "Webcam Access".to_string(),
-                description: "Allows video monitoring and identity verification during exams.".to_string(),
+                description: "Click Allow to enable desktop camera access for video monitoring and identity verification (opens Windows Settings only if managed by policy).".to_string(),
                 status,
                 required: true,
-                action_type: "open_settings".to_string(),
+                action_type: "request".to_string(),
                 action_payload: None,
-                settings_target: Some("ms-settings:privacy-webcam".to_string()),
+                settings_target: None,
             }
         }
         "microphone" => {
@@ -254,12 +348,12 @@ pub fn request_permission_by_id(
             PermissionChecklistItem {
                 id: "microphone".to_string(),
                 name: "Microphone Access".to_string(),
-                description: "Allows audio environment monitoring during exams.".to_string(),
+                description: "Click Allow to enable desktop microphone access for audio monitoring (opens Windows Settings only if managed by policy).".to_string(),
                 status,
                 required: true,
-                action_type: "open_settings".to_string(),
+                action_type: "request".to_string(),
                 action_payload: None,
-                settings_target: Some("ms-settings:privacy-microphone".to_string()),
+                settings_target: None,
             }
         }
         "kiosk_desktop" => {
@@ -270,9 +364,9 @@ pub fn request_permission_by_id(
                 description: "Verifies Microsoft Edge WebView2 and secure desktop switching readiness without remote session conflicts.".to_string(),
                 status,
                 required: true,
-                action_type: "open_settings".to_string(),
+                action_type: "request".to_string(),
                 action_payload: None,
-                settings_target: Some("ms-settings:appsfeatures".to_string()),
+                settings_target: None,
             }
         }
         "display_integrity" => {
@@ -280,12 +374,12 @@ pub fn request_permission_by_id(
             PermissionChecklistItem {
                 id: "display_integrity".to_string(),
                 name: "Single Display & Capture Integrity".to_string(),
-                description: "Verifies single-monitor configuration and window capture protection.".to_string(),
+                description: "Click to switch to a single primary display (opens Display Settings only if manual adjustment is needed).".to_string(),
                 status,
                 required: true,
-                action_type: "open_settings".to_string(),
+                action_type: "request".to_string(),
                 action_payload: None,
-                settings_target: Some("ms-settings:display".to_string()),
+                settings_target: None,
             }
         }
         _ => PermissionChecklistItem {

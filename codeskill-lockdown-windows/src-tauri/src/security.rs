@@ -428,7 +428,79 @@ pub fn check_virtual_machine_detailed() -> (bool, Vec<String>) {
                 sig_bytes.extend_from_slice(&hv_sig.ecx.to_le_bytes());
                 sig_bytes.extend_from_slice(&hv_sig.edx.to_le_bytes());
                 let vendor = String::from_utf8_lossy(&sig_bytes).trim().to_string();
-                indicators.push(format!("CPUID hypervisor bit set (vendor='{}')", vendor));
+
+                let is_bare_metal_microsoft_hv = {
+                    #[cfg(target_os = "windows")]
+                    {
+                        if vendor == "Microsoft Hv" {
+                            // Hyper-V root partition (host with Hyper-V/WSL2/VBS) has
+                            // CreatePartitions (bit 0) or CpuManagement (bit 12) in leaf 0x40000003 EBX.
+                            let is_root_partition = if hv_sig.eax >= 0x40000003 {
+                                let hv_features = __cpuid(0x40000003);
+                                (hv_features.ebx & (1 << 0)) != 0 || (hv_features.ebx & (1 << 12)) != 0
+                            } else {
+                                false
+                            };
+
+                            if is_root_partition {
+                                true
+                            } else {
+                                // Windows 11 VBS / Core Isolation (Memory Integrity) also sets
+                                // vendor='Microsoft Hv' on bare metal without CreatePartitions.
+                                // Distinguish from a Hyper-V guest VM by checking for Hyper-V Guest
+                                // Parameters and BIOS VM strings.
+                                let has_guest_params = std::process::Command::new("reg")
+                                    .args([
+                                        "query",
+                                        "HKLM\\SOFTWARE\\Microsoft\\Virtual Machine\\Guest\\Parameters",
+                                    ])
+                                    .output()
+                                    .map(|o| o.status.success())
+                                    .unwrap_or(false);
+
+                                let has_vm_bios = ["SystemManufacturer", "SystemProductName", "BIOSVendor"]
+                                    .iter()
+                                    .any(|val_name| {
+                                        std::process::Command::new("reg")
+                                            .args([
+                                                "query",
+                                                "HKLM\\HARDWARE\\Description\\System\\BIOS",
+                                                "/v",
+                                                val_name,
+                                            ])
+                                            .output()
+                                            .map(|o| {
+                                                let text = String::from_utf8_lossy(&o.stdout).to_lowercase();
+                                                [
+                                                    "virtualbox",
+                                                    "vmware",
+                                                    "qemu",
+                                                    "kvm",
+                                                    "virtual machine",
+                                                    "hyper-v",
+                                                    "parallels",
+                                                ]
+                                                .iter()
+                                                .any(|kw| text.contains(kw))
+                                            })
+                                            .unwrap_or(false)
+                                    });
+
+                                !has_guest_params && !has_vm_bios
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        false
+                    }
+                };
+
+                if !is_bare_metal_microsoft_hv {
+                    indicators.push(format!("CPUID hypervisor bit set (vendor='{}')", vendor));
+                }
             }
         }
     }
@@ -604,6 +676,49 @@ pub fn is_forbidden_process(name: &str, exe_path: Option<&str>) -> Option<&'stat
 
 static WATCHDOG_SYSTEM: Mutex<Option<System>> = Mutex::new(None);
 
+fn is_script_or_interpreter(lower_name: &str) -> bool {
+    let base = lower_name.trim_end_matches(".exe");
+    matches!(
+        base,
+        "python"
+            | "python3"
+            | "node"
+            | "perl"
+            | "ruby"
+            | "bash"
+            | "sh"
+            | "zsh"
+            | "powershell"
+            | "pwsh"
+            | "cmd"
+            | "electron"
+            | "java"
+            | "javaw"
+            | "wscript"
+            | "cscript"
+            | "osascript"
+    ) || base.starts_with("python3.")
+}
+
+fn process_match_target(name: &str, exe: Option<&str>, cmd: &str) -> Option<String> {
+    let name_is_interp = is_script_or_interpreter(&name.to_lowercase());
+    let exe_is_interp = exe
+        .and_then(|e| std::path::Path::new(e).file_name())
+        .and_then(|f| f.to_str())
+        .map_or(false, |f| is_script_or_interpreter(&f.to_lowercase()));
+
+    if name_is_interp || exe_is_interp || exe.is_none() {
+        match (exe, cmd.is_empty()) {
+            (Some(e), false) => Some(format!("{} {}", e, cmd)),
+            (Some(e), true) => Some(e.to_string()),
+            (None, false) => Some(cmd.to_string()),
+            (None, true) => None,
+        }
+    } else {
+        exe.map(|e| e.to_string())
+    }
+}
+
 pub fn check_forbidden_processes() -> Vec<String> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
 
@@ -633,14 +748,9 @@ pub fn check_forbidden_processes() -> Vec<String> {
                 .collect::<Vec<_>>()
                 .join(" ");
 
-            let full_exe_cmd = match (exe, cmd.is_empty()) {
-                (Some(e), false) => Some(format!("{} {}", e, cmd)),
-                (Some(e), true) => Some(e),
-                (None, false) => Some(cmd),
-                (None, true) => None,
-            };
+            let match_target = process_match_target(&name, exe.as_deref(), &cmd);
 
-            if let Some(forbidden) = is_forbidden_process(&name, full_exe_cmd.as_deref()) {
+            if let Some(forbidden) = is_forbidden_process(&name, match_target.as_deref()) {
                 if !detected.contains(&forbidden.to_string()) {
                     detected.push(forbidden.to_string());
                 }
@@ -652,16 +762,17 @@ pub fn check_forbidden_processes() -> Vec<String> {
 
 #[cfg(target_os = "windows")]
 pub fn check_stealth_overlay_windows() -> Vec<String> {
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate};
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible,
+        EnumWindows, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
         GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TOPMOST,
     };
 
-    let mut detected = Vec::new();
+    let mut candidate_pids: Vec<u32> = Vec::new();
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let detected_ptr = lparam.0 as *mut Vec<String>;
+        let pids_ptr = lparam.0 as *mut Vec<u32>;
         if !IsWindowVisible(hwnd).as_bool() {
             return BOOL(1);
         }
@@ -676,7 +787,14 @@ pub fn check_stealth_overlay_windows() -> Vec<String> {
             let is_layered = (ex_style & WS_EX_LAYERED.0) != 0;
 
             if is_topmost && is_layered {
-                (*detected_ptr).push(format!("Stealth overlay window detected (PID: {})", pid));
+                let mut rect = RECT::default();
+                if GetWindowRect(hwnd, &mut rect).is_ok() {
+                    let width = rect.right - rect.left;
+                    let height = rect.bottom - rect.top;
+                    if width >= 10 && height >= 10 {
+                        (*pids_ptr).push(pid);
+                    }
+                }
             }
         }
 
@@ -684,8 +802,89 @@ pub fn check_stealth_overlay_windows() -> Vec<String> {
     }
 
     unsafe {
-        let lparam = LPARAM(&mut detected as *mut Vec<String> as isize);
+        let lparam = LPARAM(&mut candidate_pids as *mut Vec<u32> as isize);
         let _ = EnumWindows(Some(enum_proc), lparam);
+    }
+
+    if candidate_pids.is_empty() {
+        return Vec::new();
+    }
+
+    candidate_pids.sort_unstable();
+    candidate_pids.dedup();
+
+    let current_pid = Pid::from_u32(std::process::id());
+    let mut lock = WATCHDOG_SYSTEM.lock().unwrap_or_else(|e| e.into_inner());
+    let refresh_kind = ProcessRefreshKind::new();
+    if lock.is_none() {
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, refresh_kind);
+        *lock = Some(sys);
+    } else if let Some(sys) = lock.as_mut() {
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, refresh_kind);
+    }
+
+    let is_windows_system_overlay_owner = |lower_name: &str| -> bool {
+        matches!(
+            lower_name,
+            "explorer.exe"
+                | "shellexperiencehost.exe"
+                | "startmenuexperiencehost.exe"
+                | "searchhost.exe"
+                | "searchapp.exe"
+                | "textinputhost.exe"
+                | "ctfmon.exe"
+                | "dwm.exe"
+                | "csrss.exe"
+                | "lockapp.exe"
+                | "applicationframehost.exe"
+                | "systemsettings.exe"
+                | "widgets.exe"
+                | "widgetservice.exe"
+                | "taskmgr.exe"
+                | "securityhealthsystray.exe"
+                | "codeskill-lockdown.exe"
+                | "codeskill-lockdown-dev.exe"
+        )
+    };
+
+    let mut detected = Vec::new();
+    if let Some(sys) = lock.as_ref() {
+        for pid in candidate_pids {
+            let sys_pid = Pid::from_u32(pid);
+            if let Some(proc_info) = sys.process(sys_pid) {
+                let proc_name = proc_info.name().to_string_lossy().to_string();
+                let lower_name = proc_name.to_lowercase();
+                if is_windows_system_overlay_owner(&lower_name) {
+                    continue;
+                }
+                // Exclude LockDown's own WebView2 child processes
+                if lower_name == "msedgewebview2.exe" {
+                    let mut is_own_webview = false;
+                    let mut cursor = proc_info.parent();
+                    for _ in 0..4 {
+                        if let Some(parent_pid) = cursor {
+                            if parent_pid == current_pid {
+                                is_own_webview = true;
+                                break;
+                            }
+                            cursor = sys.process(parent_pid).and_then(|p| p.parent());
+                        } else {
+                            break;
+                        }
+                    }
+                    if is_own_webview {
+                        continue;
+                    }
+                }
+                detected.push(format!(
+                    "Stealth overlay window detected: {} (PID: {})",
+                    proc_name, pid
+                ));
+            } else {
+                detected.push(format!("Stealth overlay window detected (PID: {})", pid));
+            }
+        }
     }
 
     detected
@@ -1800,14 +1999,9 @@ pub fn list_blocking_apps() -> Result<Vec<BlockingAppInfo>, String> {
                     .collect::<Vec<_>>()
                     .join(" ");
 
-                let full_exe_cmd = match (exe.as_ref(), cmd.is_empty()) {
-                    (Some(e), false) => Some(format!("{} {}", e, cmd)),
-                    (Some(e), true) => Some(e.clone()),
-                    (None, false) => Some(cmd.clone()),
-                    (None, true) => None,
-                };
+                let match_target = process_match_target(&name, exe.as_deref(), &cmd);
 
-                if let Some(forbidden_name) = is_forbidden_process(&name, full_exe_cmd.as_deref()) {
+                if let Some(forbidden_name) = is_forbidden_process(&name, match_target.as_deref()) {
                     apps.push(BlockingAppInfo {
                         pid: p_id,
                         name: format!("{} ({})", name, forbidden_name),
@@ -2549,6 +2743,29 @@ mod tests {
         assert_eq!(
             is_forbidden_process("stable", Some("/Applications/Warp.app/Contents/MacOS/stable")),
             Some("warp")
+        );
+    }
+
+    #[test]
+    fn test_process_match_target_ignores_non_interpreter_cli_args() {
+        let code_target = process_match_target(
+            "Code.exe",
+            Some(r"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe"),
+            r"--zoom-level=0 C:\Users\dev\projects\zoom-clone",
+        );
+        assert_eq!(
+            is_forbidden_process("Code.exe", code_target.as_deref()),
+            None
+        );
+
+        let perl_target = process_match_target(
+            "now-playing.pl",
+            Some("/usr/bin/perl"),
+            "/Applications/Vorssaint.app/Contents/Resources/now-playing.pl watch_all",
+        );
+        assert_eq!(
+            is_forbidden_process("now-playing.pl", perl_target.as_deref()),
+            Some("vorssaint")
         );
     }
 }

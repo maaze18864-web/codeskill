@@ -948,8 +948,56 @@ fn configure_windows_webview2(window: &tauri::WebviewWindow) {
     });
 }
 
+#[cfg(target_os = "windows")]
+fn wait_for_lingering_webview2_on_windows() {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+    let current_pid = Pid::from_u32(std::process::id());
+    let mut sys = System::new();
+    let refresh_kind = ProcessRefreshKind::new().with_cmd(UpdateKind::OnlyIfNotSet);
+
+    for _ in 0..10 {
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, refresh_kind);
+
+        let other_lockdown_running = sys.processes().iter().any(|(pid, proc_info)| {
+            if *pid == current_pid {
+                return false;
+            }
+            let name = proc_info.name().to_string_lossy().to_lowercase();
+            name == "codeskill-lockdown.exe" || name == "codeskill-lockdown-dev.exe"
+        });
+
+        if other_lockdown_running {
+            return;
+        }
+
+        let lingering_webview2 = sys.processes().values().any(|proc_info| {
+            let name = proc_info.name().to_string_lossy().to_lowercase();
+            if name != "msedgewebview2.exe" {
+                return false;
+            }
+            let cmd = proc_info
+                .cmd()
+                .iter()
+                .map(|s| s.to_string_lossy().to_lowercase())
+                .collect::<Vec<_>>()
+                .join(" ");
+            cmd.contains("com.codeskill.lockdown") && cmd.contains("ebwebview")
+        });
+
+        if !lingering_webview2 {
+            return;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
 pub fn run() {
     flight_recorder::init_flight_recorder();
+
+    #[cfg(target_os = "windows")]
+    wait_for_lingering_webview2_on_windows();
 
     let app = tauri::Builder::default()
         // The single-instance plugin forwards warm launches to the deep-link

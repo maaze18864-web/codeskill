@@ -308,6 +308,14 @@ pub fn request_permission_by_id(app: &AppHandle, permission_id: &str) -> Permiss
 }
 
 pub fn is_onboarding_needed(app: &AppHandle) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let items = inspect_live_permissions(app);
+        if items.iter().filter(|i| i.required).all(|i| i.status == "granted") {
+            return false;
+        }
+    }
+
     let persisted = load_persisted_permissions_state(app);
     match persisted {
         Some(state) if state.onboarding_completed => {
@@ -388,9 +396,13 @@ pub fn get_startup_permission_checklist(
         }
         _ => false,
     };
-    let onboarding_completed = match persisted {
-        Some(ref p) => p.onboarding_completed && all_required_granted,
-        None => false,
+    let onboarding_completed = if cfg!(target_os = "windows") {
+        all_required_granted
+    } else {
+        match persisted {
+            Some(ref p) => p.onboarding_completed && all_required_granted,
+            None => false,
+        }
     };
 
     let pending_exam_url = {
@@ -478,6 +490,16 @@ pub fn complete_permission_onboarding(
                     exam_id = Some(v.to_string());
                 } else if k == "token" || k == "lockdownToken" {
                     token = Some(v.to_string());
+                }
+            }
+            if token.is_none() {
+                if let Some(fragment) = parsed.fragment() {
+                    for (k, v) in url::form_urlencoded::parse(fragment.as_bytes()) {
+                        if k == "token" || k == "lockdownToken" {
+                            token = Some(v.to_string());
+                            break;
+                        }
+                    }
                 }
             }
             if exam_id.is_none() {

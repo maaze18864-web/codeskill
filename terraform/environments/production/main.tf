@@ -13,7 +13,8 @@ terraform {
 }
 
 provider "aws" {
-  region = var.aws_region
+  region              = var.aws_region
+  allowed_account_ids = [var.aws_account_id]
   default_tags {
     tags = {
       Project     = "CodeSkill"
@@ -26,7 +27,7 @@ provider "aws" {
 locals {
   name_prefix  = "codeskill-prod"
   domain_name  = var.domain_name
-  account_id   = "239939507154"
+  account_id   = var.aws_account_id
   ecr_registry = "${local.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com"
 }
 

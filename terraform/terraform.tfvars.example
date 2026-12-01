@@ -14,7 +14,7 @@ profile = "budget"
 
 # Public Domain & TLS
 domain_name     = "codeskill.novaserve.cloud"
-certificate_arn = "arn:aws:acm:ap-south-1:239939507154:certificate/29148a30-541b-4859-82ee-a8f8eda07ed8"
+certificate_arn = "arn:aws:acm:ap-south-1:772759382177:certificate/3cc6215f-32ca-4e29-a7bf-27f1d7a4c9c1"
 
 # Application Auto Scaling (ARM64 t4g.small)
 app_instance_type          = "t4g.small"

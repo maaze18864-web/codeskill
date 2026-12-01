@@ -15,12 +15,12 @@ cd "${TERRAFORM_DIR}"
 echo ""
 echo "[1/5] Checking AWS credentials and configuration..."
 if ! ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text); then
-    echo "✖ AWS credentials not detected. Please configure AWS CLI or export AWS_PROFILE / AWS_ACCESS_KEY_ID."
+    echo "✖ AWS credentials not detected. Please configure the AWS CLI with a short-lived SSO or assumed-role profile."
     exit 1
 fi
 
-if [[ "$ACCOUNT_ID" != "239939507154" ]]; then
-    echo "✖ Expected CodeSkill production AWS account 239939507154, got ${ACCOUNT_ID}." >&2
+if [[ "$ACCOUNT_ID" != "772759382177" ]]; then
+    echo "✖ Expected CodeSkill production AWS account 772759382177, got ${ACCOUNT_ID}." >&2
     exit 1
 fi
 

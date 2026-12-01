@@ -91,7 +91,7 @@ variable "domain_name" {
 }
 
 variable "certificate_arn" {
-  description = "ACM Certificate ARN for HTTPS listener. E.g. arn:aws:acm:ap-south-1:239939507154:certificate/29148a30-541b-4859-82ee-a8f8eda07ed8"
+  description = "ACM Certificate ARN for HTTPS listener. E.g. arn:aws:acm:ap-south-1:772759382177:certificate/3cc6215f-32ca-4e29-a7bf-27f1d7a4c9c1"
   type        = string
   default     = ""
 }

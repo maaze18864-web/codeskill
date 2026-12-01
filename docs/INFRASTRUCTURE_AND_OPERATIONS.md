@@ -169,26 +169,13 @@ CodeSkill defines three isolated infrastructure root environments in `terraform/
 
 Located in `.github/workflows/`:
 
-### 1. `deploy.yml` (Main Production Deployment Pipeline)
-- **Repository Target:** Production deployment runs on pushes to `main` in `maaze18864-web/codeskill` (configured under **Settings → Secrets and variables → Actions**).
-- **Triggers:** Push to `main` branch or manual `workflow_dispatch`.
-- **Authentication Methods (Precedence & Credentials):**
-  1. **AWS OIDC Federation (Recommended):** Configured via repository variable or secret `AWS_ROLE_TO_ASSUME` pointing to an existing IAM deployment role ARN. The role must trust GitHub's OIDC provider (`token.actions.githubusercontent.com`) for the `main` branch with audience `sts.amazonaws.com`. Workflow requests `id-token: write`.
-  2. **Static Access Keys (Fallback):** Repository secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN`.
-  3. **Resolution:** When both are present, OIDC takes precedence over static credentials.
-- **Required IAM Permissions:**
-  - S3 release upload: `s3:PutObject` on the deployment release bucket.
-  - Auto Scaling instance refresh: `autoscaling:StartInstanceRefresh` on the target application ASG.
-- **Configuration Check (`.github/scripts/check-aws-deployment-config.sh`):**
-  - Runs early in the workflow before tests and builds to fail fast if AWS credentials are missing (`"AWS deployment is not configured"`).
-  - Public PR validation executes the check with dummy values and completes static tests and builds without requiring AWS secrets.
-- **Pipeline Execution Steps:**
-  1. Checks out repository on Node.js 22 runner.
-  2. Type-checks and runs automated unit tests for `backend-nestjs` (91 spec files) and `frontend-v2` (71 test files).
-  3. Authenticates with AWS via OIDC role assumption (`AWS_ROLE_TO_ASSUME`) or access keys.
-  4. Builds production bundles and packages the release archive.
-  5. Uploads release bundle to S3 and triggers an Auto Scaling Group Instance Refresh with zero downtime.
-  6. Reloads PM2 processes on target application instances (`npm run restart`).
+### 1. `deploy.yml` (Production Deployment Pipeline)
+- **Repository Target:** `sazamansari/codeskill`, with production deploys triggered by pushes to `main` or manual `workflow_dispatch`.
+- **Authentication:** GitHub Actions uses OIDC with the repository variable `AWS_ROLE_TO_ASSUME`. The role trust is restricted to the `main` branch and the workflow verifies the expected account ID before deploying. Long-lived AWS access keys are not used by this workflow.
+- **Repository Variables:** `AWS_ACCOUNT_ID`, `AWS_ROLE_TO_ASSUME`, `FRONTEND_INSTANCE_ID`, `BACKEND_INSTANCE_ID`, `FRONTEND_ALB_URL`, and `BACKEND_ALB_URL` identify the target account, role, standalone instances, and load balancers.
+- **Deployment:** Backend and frontend images are built with commit-SHA tags and pushed to the target account's ECR repositories. The workflow uses Systems Manager Run Command to update the two standalone EC2 services, restores the previous systemd unit if the new container fails readiness, and checks both ALB readiness endpoints afterward. The Piston machine is not changed by this workflow.
+- **IAM:** The OIDC role needs ECR push permissions plus `ssm:SendCommand` for `AWS-RunShellScript` and the configured backend/frontend EC2 instances, and `ssm:GetCommandInvocation` for polling. The additive SSM policy is defined in `terraform/environments/github-deploy-role/`.
+- **Validation:** Backend and frontend validation/build jobs run before image publication. The deployment configuration is validated before any AWS operations.
 
 ### 2. `piston-validation.yml` (Sandbox Integrity Pipeline)
 - **Triggers:** Changes to `scripts/piston/**` or `deployment/piston/**`.

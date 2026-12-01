@@ -176,7 +176,7 @@ AWS Budgets is configured in `modules/cost-controls/` with automated notificatio
 
 ### Prerequisites
 1. Install [Terraform >= 1.5.0](https://developer.hashicorp.com/terraform/install).
-2. Install and configure [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) with credentials having administrator/DevOps permissions in account `239939507154`.
+2. Install and configure [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) with a short-lived SSO or assumed-role profile for account `772759382177`.
 3. Verify authentication:
    ```bash
    aws sts get-caller-identity

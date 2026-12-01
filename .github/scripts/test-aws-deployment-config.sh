@@ -9,8 +9,8 @@ check() {
   shift
   : > "$scratch/output"
   if env -i PATH="$PATH" GITHUB_OUTPUT="$scratch/output" "$@" bash "$script_dir/check-aws-deployment-config.sh" > "$scratch/log" 2>&1; then
-    [[ $expected != failure ]]
-    [[ $(cat "$scratch/output") == "auth_mode=$expected" ]]
+    [[ $expected == oidc ]]
+    [[ $(cat "$scratch/output") == "auth_mode=oidc" ]]
   else
     [[ $expected == failure ]]
     [[ ! -s "$scratch/output" ]]
@@ -22,12 +22,18 @@ check() {
   fi
 }
 
+valid_config=(
+  AWS_ACCOUNT_ID=772759382177
+  AWS_ROLE_TO_ASSUME=arn:aws:iam::772759382177:role/example-deploy
+  FRONTEND_INSTANCE_ID=i-04071052cabc1dbf5
+  BACKEND_INSTANCE_ID=i-039cbb19ddcd23345
+  FRONTEND_ALB_URL=http://frontend.example.amazonaws.com
+  BACKEND_ALB_URL=http://backend.example.amazonaws.com
+)
 check failure
-check failure AWS_ACCESS_KEY_ID=fixture-access
-check failure AWS_SECRET_ACCESS_KEY=fixture-secret
-check failure AWS_DEPLOY_ROLE_ARN=not-an-arn
-check access_keys AWS_ACCESS_KEY_ID=fixture-access AWS_SECRET_ACCESS_KEY=fixture-secret
-check access_keys AWS_ACCESS_KEY_ID=fixture-access AWS_SECRET_ACCESS_KEY=fixture-secret AWS_SESSION_TOKEN=fixture-session
-check oidc AWS_DEPLOY_ROLE_ARN=arn:aws:iam::000000000000:role/example-deploy
-check oidc AWS_DEPLOY_ROLE_ARN=arn:aws:iam::000000000000:role/example-deploy AWS_ACCESS_KEY_ID=fixture-access AWS_SECRET_ACCESS_KEY=fixture-secret
-echo 'PASS AWS deployment configuration: 8 cases; credential values stay private'
+check failure AWS_ACCOUNT_ID=772759382177
+check failure "${valid_config[@]}" AWS_ROLE_TO_ASSUME=arn:aws:iam::000000000000:role/example-deploy
+check failure "${valid_config[@]}" BACKEND_INSTANCE_ID=invalid
+check failure "${valid_config[@]}" FRONTEND_ALB_URL=invalid
+check oidc "${valid_config[@]}"
+printf 'PASS AWS OIDC deployment configuration: 6 cases\n'

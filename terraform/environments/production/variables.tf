@@ -1,3 +1,14 @@
+variable "aws_account_id" {
+  description = "AWS account ID for the migrated CodeSkill production environment"
+  type        = string
+  default     = "772759382177"
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
+    error_message = "aws_account_id must be a 12-digit AWS account ID."
+  }
+}
+
 variable "aws_region" {
   description = "AWS deployment region"
   type        = string
@@ -11,9 +22,9 @@ variable "domain_name" {
 }
 
 variable "certificate_arn" {
-  description = "ACM Certificate ARN for HTTPS listener"
+  description = "ACM certificate ARN in the target AWS account for the HTTPS listener"
   type        = string
-  default     = "arn:aws:acm:ap-south-1:239939507154:certificate/29148a30-541b-4859-82ee-a8f8eda07ed8"
+  default     = "arn:aws:acm:ap-south-1:772759382177:certificate/3cc6215f-32ca-4e29-a7bf-27f1d7a4c9c1"
 }
 
 variable "vpc_cidr" {

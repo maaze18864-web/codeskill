@@ -323,8 +323,10 @@ Defined in `frontend-v2/next.config.ts`, `frontend-v2/src/config/api.ts`, and `s
 | :--- | :--- | :--- |
 | `ADMIN_EMAIL` | `scripts/create_admin.js` | Initial bootstrapped SuperAdmin email. |
 | `ADMIN_PASSWORD` | `scripts/create_admin.js` | Initial bootstrapped SuperAdmin password. |
-| `AWS_ROLE_TO_ASSUME` | `.github/workflows/deploy.yml` | AWS OIDC IAM role assumed by GitHub Actions runner. |
-| `PRODUCTION_SSH_KEY` | `.github/workflows/deploy.yml` | SSH private key for production EC2 deployment script. |
+| `AWS_ACCOUNT_ID` | `.github/workflows/deploy.yml` | Expected AWS account for production deployments (`772759382177`). |
+| `AWS_ROLE_TO_ASSUME` | `.github/workflows/deploy.yml` | AWS OIDC IAM deployment role; long-lived access-key secrets are not used by the workflow. |
+| `FRONTEND_INSTANCE_ID`, `BACKEND_INSTANCE_ID` | `.github/workflows/deploy.yml` | Standalone EC2 targets deployed through Systems Manager. |
+| `FRONTEND_ALB_URL`, `BACKEND_ALB_URL` | `.github/workflows/deploy.yml` | Public ALB base URLs for post-deployment readiness checks. |
 
 ---
 

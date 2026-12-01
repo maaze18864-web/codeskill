@@ -97,7 +97,7 @@ class ProductionWafDeploymentTests(unittest.TestCase):
             return result, trace.read_text().splitlines() if trace.exists() else []
 
     def test_plan_uses_production_root_and_existing_state(self):
-        result, calls = self.run_deploy('239939507154',
+        result, calls = self.run_deploy('772759382177',
                                         'module.alb.aws_lb.main\nmodule.waf.aws_wafv2_web_acl.main')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         production = ROOT / 'terraform/environments/production'
@@ -112,7 +112,7 @@ class ProductionWafDeploymentTests(unittest.TestCase):
         self.assertIn('Expected CodeSkill production AWS account', result.stderr)
         self.assertEqual(calls, [])
 
-        result, calls = self.run_deploy('239939507154', 'module.alb.aws_lb.main')
+        result, calls = self.run_deploy('772759382177', 'module.alb.aws_lb.main')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('does not contain the production ALB and Web ACL', result.stderr)
         self.assertEqual(len(calls), 1)
